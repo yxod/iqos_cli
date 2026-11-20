@@ -96,6 +96,9 @@ impl Store {
     pub fn currency(&self) -> String {
         self.settings().and_then(|s| s.get("currency")).and_then(Value::as_str).unwrap_or("₴").to_string()
     }
+    pub fn setting(&self, key: &str) -> Option<&Value> {
+        self.settings().and_then(|s| s.get(key))
+    }
     pub fn set(&mut self, key: &str, value: Value) {
         self.settings_mut().insert(key.to_string(), value);
     }

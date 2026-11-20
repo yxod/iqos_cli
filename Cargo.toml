@@ -9,6 +9,10 @@ readme = "README.md"
 keywords = ["iqos", "iluma", "ble", "hid", "cli"]
 categories = ["command-line-utilities", "hardware-support"]
 
+[lib]
+name = "iqos_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "iqos_cli"
 path = "src/main.rs"
@@ -26,6 +30,9 @@ iqos = { version = "1.1", features = ["btleplug-support"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
 uuid = "1"
+
+[workspace]
+members = [".", "tray"]
 
 [profile.release]
 lto = true

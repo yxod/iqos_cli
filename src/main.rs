@@ -1,9 +1,6 @@
 //! iqos_cli — stick tracker and device reader for IQOS ILUMA.
 
-mod control;
-mod device;
-mod protocol;
-mod store;
+use iqos_cli::{control, device, store};
 
 use std::io::IsTerminal;
 use std::path::PathBuf;

@@ -1,0 +1,23 @@
+[package]
+name = "iqos_tray"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.92"
+description = "StickTracker for Windows: system-tray stick counter for IQOS ILUMA"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "iqos_tray"
+path = "src/main.rs"
+
+[dependencies]
+iqos_cli = { path = ".." }
+anyhow = "1"
+auto-launch = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+notify-rust = "4"
+opener = "0.9"
+serde_json = { version = "1", features = ["preserve_order"] }
+tao = "0.37"
+tinyfiledialogs = "3.9"
+tray-icon = "0.26"

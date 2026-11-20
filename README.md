@@ -3,7 +3,7 @@
 <div align="center">
 
 **Count your IQOS ILUMA sticks automatically — straight from the device's own counter, over USB or Bluetooth — and control the device from the terminal.**
-A cross-platform command-line tool, plus a macOS menu-bar app with a desktop widget.
+A cross-platform command-line tool, a macOS menu-bar app with a desktop widget, and a Windows tray app.
 
 [![Rust](https://img.shields.io/badge/rust-1.92%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![Swift](https://img.shields.io/badge/swift-5.9%2B-F05138.svg?style=flat-square&logo=swift&logoColor=white)](https://swift.org/)
@@ -11,7 +11,7 @@ A cross-platform command-line tool, plus a macOS menu-bar app with a desktop wid
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg?style=flat-square)](#-platform-support)
 [![CI](https://github.com/__REPO__/actions/workflows/ci.yml/badge.svg)](https://github.com/__REPO__/actions/workflows/ci.yml)
 
-[Features](#-features) • [Installation](#-installation) • [Quick Start](#-quick-start) • [Commands](#-commands-reference) • [macOS App](#-macos-app) • [Contributing](#-contributing)
+[Features](#-features) • [Installation](#-installation) • [Quick Start](#-quick-start) • [Commands](#-commands-reference) • [macOS App](#-macos-app) • [Windows App](#-windows-tray-app) • [Contributing](#-contributing)
 
 <img src="docs/main.png" width="300" alt="StickTracker menu-bar panel"> <img src="docs/achievements.png" width="300" alt="Achievements">
 
@@ -31,6 +31,7 @@ A cross-platform command-line tool, plus a macOS menu-bar app with a desktop wid
 - [Commands Reference](#-commands-reference)
 - [Examples](#-examples)
 - [macOS App](#-macos-app)
+- [Windows Tray App](#-windows-tray-app)
 - [How Stick Counting Works](#-how-stick-counting-works)
 - [Protocol Notes](#-protocol-notes)
 - [Troubleshooting](#-troubleshooting)
@@ -50,18 +51,21 @@ From the log you get today's count against a daily limit, time since the last st
   Smart Gesture, AutoStart, lock/unlock and Find My IQOS. Use `--json` for scripts and status bars.
 - **StickTracker.app** — a native macOS menu-bar app. It polls the device in the background and has a desktop widget,
   notifications, a history calendar and achievements.
+- **StickTracker for Windows** — a system-tray app. The icon shows today's count, colored by your limit, and the menu
+  shows your stats, logs sticks, syncs the device and changes settings. It reads the case over USB every 2 minutes.
 
-Both use the same data file on macOS, so the CLI and the app always agree.
+The CLI and the app use the same data file on each platform, so they always agree.
 
 ## 🏗 Architecture
 
 ```
-iqos_cli (Rust, cross-platform)          StickTracker.app (Swift, macOS)
+iqos_cli + iqos_tray (Rust)              StickTracker.app (Swift, macOS)
 ├─ src/protocol.rs  SCP frames, CRC      ├─ StickCore   SCP, IOKit HID, CoreBluetooth
 ├─ src/device.rs    hidapi + btleplug    ├─ StickTracker  menu-bar UI, stats, achievements
 ├─ src/control.rs   device control ──┐   └─ Widget        WidgetKit extension
 ├─ src/store.rs     stick log, sync  └─ iqos crate (V-VX/iqos): settings commands over BLE
-└─ src/main.rs      commands, output
+├─ src/main.rs      CLI commands, output
+└─ tray/            Windows tray app (tray-icon + tao)
                     └──── shared data.json (macOS) ────┘
 ```
 
@@ -119,7 +123,8 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 | `device` / `sync` over USB | ✅ tested | ⚠️ built by CI | ⚠️ built by CI |
 | `device` / `sync` over Bluetooth | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
 | Device control (Bluetooth) | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
-| Menu-bar app, desktop widget | ✅ | — | — |
+| Menu-bar / tray app | ✅ | — | ⚠️ built by CI |
+| Desktop widget | ✅ | — | — |
 
 ² Tested in the macOS app. The CLI asks for Bluetooth permission for your terminal app the first time.
 
@@ -157,7 +162,8 @@ Grab a package from [Releases](https://github.com/__REPO__/releases):
 | `iqos_cli-linux-x86_64.tar.gz` | Linux x86_64 |
 | `iqos_cli-linux-aarch64.tar.gz` | Linux ARM64 (Raspberry Pi 4/5, etc.) |
 | `iqos_cli-windows-x86_64.zip` | Windows x64 |
-| `StickTracker-macos.zip` | macOS menu-bar app with widget |
+| `StickTracker-macos.zip` | macOS menu-bar app with widget (Apple Silicon + Intel) |
+| `StickTracker-windows-x86_64.zip` | Windows tray app |
 
 ### From Source
 
@@ -353,6 +359,22 @@ Notes:
   linked with `-e _NSExtensionMain`. Without it ExtensionFoundation crashes at launch.
 - Links handled by the app: `sticktracker://add[?at=ISO8601]`, `sticktracker://undo`, `sticktracker://open`.
 
+## 🪟 Windows Tray App
+
+Download `StickTracker-windows-x86_64.zip` from [Releases](https://github.com/__REPO__/releases), unzip it and run
+`StickTracker.exe`. SmartScreen may warn because the build is not code-signed: choose **More info → Run anyway**. The
+icon appears in the notification area. Drag it out of the overflow (^) to keep it visible.
+
+- **Icon** — today's count. Gray: none yet. Blue: under the limit. Orange: close to it. Red: over it. Hover for the time since the last stick.
+- **Menu** — today/limit, last stick, week/month/spending, *Log a stick*, *Undo*, *Sync now (USB)*, *Sync via Bluetooth*,
+  *Open statistics…* (30-day and hour-of-day charts in your browser).
+- **Settings** — daily limit, pack price, sticks per pack, currency, limit notifications, *Start with the system*, *Open data folder*.
+- **Automatic** — while the charger case is on USB, the app reads it every 2 minutes and records new sticks. You get a
+  notification when you are close to, at, or over the limit.
+
+Data: `%APPDATA%\iqos_cli\data.json`, shared with `iqos_cli`. Build from source with
+`cargo build --release -p iqos_tray`. The same code also runs on macOS for development.
+
 ## 🔢 How Stick Counting Works
 
 - The holder's telemetry counter `0x8E` (address `0xC9`) grows by exactly **1 per heated stick**. Tested on ILUMA i PRIME:
@@ -434,7 +456,7 @@ universal macOS binaries, then publishes them with `SHA256SUMS.txt`.
 Issues and pull requests are welcome. Especially useful:
 - Reports from **other ILUMA models**. Please include the output of `iqos_cli -v device --json` with the holder docked,
   and say whether `stickCounter` grows by one per stick.
-- Testing on **Linux and Windows** (USB and Bluetooth).
+- Testing on **Linux and Windows** (USB, Bluetooth, the tray app).
 - Localizing the macOS app (it is in English).
 
 ## ⚠️ Disclaimer

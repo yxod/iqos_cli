@@ -24,6 +24,11 @@ jobs:
       - run: cargo test --release
       - run: cargo clippy --release -- -D warnings
       - run: cargo run --release -- --help
+      - name: Tray app (Windows, macOS)
+        if: runner.os != 'Linux'
+        run: |
+          cargo clippy --release -p iqos_tray -- -D warnings
+          cargo test --release -p iqos_tray
 
   macos-app:
     name: StickTracker.app

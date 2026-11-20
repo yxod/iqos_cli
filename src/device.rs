@@ -67,6 +67,11 @@ fn record(cmd: &[u8], frame: &[u8], counters: &mut BTreeMap<String, u32>, verbos
 
 // MARK: USB
 
+/// Is an IQOS charger case connected over USB right now? (Cheap: enumeration only.)
+pub fn usb_present() -> bool {
+    hidapi::HidApi::new().map(|api| api.device_list().any(|d| d.vendor_id() == usb::VENDOR_ID)).unwrap_or(false)
+}
+
 pub fn read_usb(verbose: bool) -> Result<Reading> {
     let api = hidapi::HidApi::new().context("cannot initialise HID")?;
     // Vendor-specific interface first (usage page 0xFF00); some backends report 0, so keep the rest as fallback.

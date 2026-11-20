@@ -49,13 +49,19 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --locked
-          New-Item -ItemType Directory -Force dist/pkg | Out-Null
+          cargo build --release --locked -p iqos_tray
+          New-Item -ItemType Directory -Force dist/pkg, dist/tray | Out-Null
           Copy-Item target/release/iqos_cli.exe, README.md, LICENSE dist/pkg/
           Compress-Archive -Path dist/pkg/* -DestinationPath dist/iqos_cli-${{ matrix.name }}.zip
+          Copy-Item target/release/iqos_tray.exe dist/tray/StickTracker.exe
+          Copy-Item README.md, LICENSE dist/tray/
+          Compress-Archive -Path dist/tray/* -DestinationPath dist/StickTracker-${{ matrix.name }}.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: dist/iqos_cli-*
+          path: |
+            dist/iqos_cli-*
+            dist/StickTracker-*
 
   release:
     needs: build
@@ -66,7 +72,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum iqos_cli-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: cd dist && sha256sum iqos_cli-* StickTracker-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
