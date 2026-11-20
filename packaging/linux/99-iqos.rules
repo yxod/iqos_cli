@@ -1,0 +1,4 @@
+# IQOS ILUMA charger case (USB HID) — allow the logged-in user to talk to it.
+# sudo cp 99-iqos.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2759", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2759", MODE="0660", TAG+="uaccess"

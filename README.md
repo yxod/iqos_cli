@@ -1,0 +1,397 @@
+# IQOS CLI & StickTracker
+
+<div align="center">
+
+**Count your IQOS ILUMA sticks automatically — straight from the device's own counter, over USB or Bluetooth.**
+A cross-platform command-line tool, plus a macOS menu-bar app with a desktop widget.
+
+[![Rust](https://img.shields.io/badge/rust-1.80%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![Swift](https://img.shields.io/badge/swift-5.9%2B-F05138.svg?style=flat-square&logo=swift&logoColor=white)](https://swift.org/)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg?style=flat-square)](#-platform-support)
+[![CI](https://github.com/__REPO__/actions/workflows/ci.yml/badge.svg)](https://github.com/__REPO__/actions/workflows/ci.yml)
+
+[Features](#-features) • [Installation](#-installation) • [Quick Start](#-quick-start) • [Commands](#-commands-reference) • [macOS App](#-macos-app) • [Contributing](#-contributing)
+
+<img src="docs/main.png" width="300" alt="StickTracker menu-bar panel"> <img src="docs/achievements.png" width="300" alt="Achievements">
+
+</div>
+
+---
+
+## Table of Contents
+
+- [Overview](#-overview)
+- [Architecture](#-architecture)
+- [Features](#-features)
+- [Device Compatibility](#-device-compatibility)
+- [Platform Support](#-platform-support)
+- [Installation](#-installation)
+- [Quick Start](#-quick-start)
+- [Commands Reference](#-commands-reference)
+- [Examples](#-examples)
+- [macOS App](#-macos-app)
+- [How Stick Counting Works](#-how-stick-counting-works)
+- [Protocol Notes](#-protocol-notes)
+- [Troubleshooting](#-troubleshooting)
+- [Development](#-development)
+- [Contributing](#-contributing)
+- [Disclaimer](#-disclaimer)
+- [License](#-license)
+
+## 📖 Overview
+
+The IQOS ILUMA holder keeps a **lifetime counter of heated sticks**. This project reads that counter, either from the
+charger case over a USB cable or over Bluetooth LE. Every increase is turned into a timestamped entry in a local stick log.
+From the log you get today's count against a daily limit, time since the last stick, history, spending and streaks.
+
+- **`iqos_cli`** — a one-binary command-line tool for macOS, Linux and Windows. It reads the device, keeps the log
+  (`sync`/`watch`) and prints statistics. Use `--json` for scripts and status bars.
+- **StickTracker.app** — a native macOS menu-bar app. It polls the device in the background and has a desktop widget,
+  notifications, a history calendar and achievements.
+
+Both use the same data file on macOS, so the CLI and the app always agree.
+
+## 🏗 Architecture
+
+```
+iqos_cli (Rust, cross-platform)          StickTracker.app (Swift, macOS)
+├─ src/protocol.rs  SCP frames, CRC      ├─ StickCore   SCP, IOKit HID, CoreBluetooth
+├─ src/device.rs    hidapi + btleplug    ├─ StickTracker  menu-bar UI, stats, achievements
+├─ src/store.rs     stick log, sync      └─ Widget        WidgetKit extension
+└─ src/main.rs      commands, output
+                    └──── shared data.json (macOS) ────┘
+```
+
+Everything works offline and the data stays on your computer. The project contains no PMI code, keys or cloud calls.
+The protocol support comes from public descriptions and black-box observation of a device we own (see [Protocol Notes](#-protocol-notes)).
+
+## ✨ Features
+
+**iqos_cli**
+- **Device reading** — the stick counter, every telemetry counter and the battery level, over **USB HID** or **Bluetooth LE**
+- **Automatic counting** — `sync` turns counter growth into sticks; `watch` keeps syncing on a schedule
+- **Smart timestamps** — sticks found after a long gap (overnight, a day without the cable) are spread over your usual hours instead of piling up at the reading time
+- **Statistics** — today vs. limit, time since last stick, average interval, week, month, spending, packs
+- **History** — per-day bar chart, the sticks of any day, manual `add`/`undo`
+- **Export** — CSV or JSON; every command supports `--json`
+- **Integration with the macOS app** — while StickTracker.app runs, the CLI sends edits to it instead of touching the file
+
+**StickTracker.app (macOS)**
+- Today's count and time since the last stick right in the menu bar
+- Auto-detects the charger case on USB, reads it every 2 minutes, and offers Bluetooth on demand
+- 7/30-day and hour-of-day charts, history calendar with editing (add, move, delete, undo)
+- Desktop widget (small and medium) with a **+** button
+- Notifications: almost at the limit, limit reached, limit exceeded, low battery, new achievement
+- 13 achievements: limit streaks, clean day, quiet nights, 4/6-hour breaks, better week, savings
+
+## 📱 Device Compatibility
+
+| Feature | ILUMA i PRIME | ILUMA i / ILUMA i ONE | ILUMA / ILUMA PRIME / ILUMA ONE | IQOS 3 DUO and older, lil |
+|---|:---:|:---:|:---:|:---:|
+| Read counters over USB | ✅ | ⚠️ | ⚠️ | ❌ |
+| Read counters over Bluetooth | ✅ | ⚠️ | ⚠️ | ❌ |
+| Stick counter (`C9-8E`) | ✅ | ⚠️ | ⚠️¹ | ❌ |
+| Battery level (Bluetooth) | ✅ | ⚠️ | ⚠️ | ❌ |
+
+✅ verified on a real device · ⚠️ same protocol family, expected to work but not yet confirmed — reports welcome · ❌ different protocol
+
+¹ If your model reports the stick counter under another tag, pick it with the `counterTag` setting (the menu-bar app has a picker).
+
+## 💻 Platform Support
+
+| | macOS 13+ | Linux | Windows 10+ |
+|---|:---:|:---:|:---:|
+| Statistics, history, add/undo, export | ✅ | ✅ | ✅ |
+| `device` / `sync` over USB | ✅ tested | ⚠️ built by CI | ⚠️ built by CI |
+| `device` / `sync` over Bluetooth | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
+| Menu-bar app, desktop widget | ✅ | — | — |
+
+² Tested in the macOS app. The CLI asks for Bluetooth permission for your terminal app the first time.
+
+## 📦 Installation
+
+### Installer Script (macOS / Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | sh
+```
+
+The script picks the right release for your OS and CPU, checks it against `SHA256SUMS.txt` and installs `iqos_cli` to
+`~/.local/bin` (or `/usr/local/bin`). Options:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | IQOS_CLI_VERSION=v1.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | IQOS_CLI_INSTALL_DIR="$HOME/bin" sh
+```
+
+### Installer Script (Windows, PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/__REPO__/main/scripts/install.ps1 | iex
+```
+
+Installs to `%LOCALAPPDATA%\iqos_cli` and adds it to your user `PATH`.
+
+### Manual Download
+
+Grab a package from [Releases](https://github.com/__REPO__/releases):
+
+| File | Platform |
+|---|---|
+| `iqos_cli-macos-universal.tar.gz` | macOS (Apple Silicon + Intel) |
+| `iqos_cli-linux-x86_64.tar.gz` | Linux x86_64 |
+| `iqos_cli-linux-aarch64.tar.gz` | Linux ARM64 (Raspberry Pi 4/5, etc.) |
+| `iqos_cli-windows-x86_64.zip` | Windows x64 |
+| `StickTracker-macos.zip` | macOS menu-bar app with widget |
+
+### From Source
+
+Requires **Rust 1.80+** ([rustup.rs](https://rustup.rs/)). On Linux also install `libudev-dev libdbus-1-dev pkg-config`.
+
+```bash
+git clone https://github.com/__REPO__.git
+cd iqos_cli
+cargo build --release
+./target/release/iqos_cli --help
+```
+
+### Linux: USB Permissions
+
+Allow your user to access the charger case without `sudo`:
+
+```bash
+sudo cp packaging/linux/99-iqos.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+## 🚀 Quick Start
+
+1. Connect the IQOS charger case to the computer with a **data** USB cable. Put the holder in the case and wake the device.
+2. Read it:
+   ```bash
+   iqos_cli device
+   ```
+3. Set your daily limit and pack price:
+   ```bash
+   iqos_cli config limit 15
+   iqos_cli config pack-price 110
+   ```
+4. Start counting. The first `sync` remembers the counter, and later ones add the sticks smoked since then:
+   ```bash
+   iqos_cli sync            # once
+   iqos_cli watch --every 2 # keep syncing while the case is plugged in
+   ```
+5. See your day:
+   ```bash
+   iqos_cli
+   ```
+
+On macOS you can skip steps 3–4 and run [StickTracker.app](#-macos-app), which counts in the background. `iqos_cli` then reads the same log.
+
+## 📚 Commands Reference
+
+### Statistics
+
+| Command | Description |
+|---|---|
+| `iqos_cli` / `iqos_cli status` | Today vs. limit, time since last stick, average interval, week, month, spending |
+| `iqos_cli today` | Sticks recorded today, with source (device/manual) and gaps |
+| `iqos_cli day <YYYY-MM-DD\|yesterday>` | Sticks of a given day |
+| `iqos_cli history [--days N]` | Per-day bar chart (default 14 days) |
+| `iqos_cli export` | All sticks as CSV (`--json` for JSON) |
+
+### Device
+
+| Command | Description |
+|---|---|
+| `iqos_cli device [--via auto\|usb\|ble] [--timeout S]` | Read the stick counter, all counters and battery |
+| `iqos_cli sync [--via …]` | Read the device and record new sticks |
+| `iqos_cli watch [--every MIN] [--via …]` | Sync every N minutes (default: 2, USB) |
+
+### Log & Settings
+
+| Command | Description |
+|---|---|
+| `iqos_cli add [--at HH:MM\|ISO8601]` | Record a stick now or at a given time |
+| `iqos_cli undo` | Remove the most recent stick |
+| `iqos_cli config` | Show settings and the data file path |
+| `iqos_cli config <limit\|pack-price\|pack-size\|currency> <value>` | Change a setting (`limit 0` = no limit) |
+
+### Global Options
+
+| Option | Description |
+|---|---|
+| `--json` | Machine-readable output for every command |
+| `--data <path>` / `IQOS_CLI_DATA` | Use another data file |
+| `-v`, `--verbose` | Print raw device frames to stderr |
+| `-h`, `--help` / `-V`, `--version` | Help / version |
+
+Data file location: macOS `~/Library/Application Support/StickTracker/data.json` (shared with the app),
+Linux `~/.local/share/iqos_cli/data.json`, Windows `%APPDATA%\iqos_cli\data.json`.
+
+## 💡 Examples
+
+### Today
+
+```console
+$ iqos_cli
+Today     7 / 15  █████████░░░░░░░░░░░  8 left
+Last      29 min ago  at 08:32
+Interval  6 min average today
+Week      17
+Month     17  · 94 ₴  (0.8 packs)
+Per day   8.5 average over 2 d
+```
+
+### Device
+
+```console
+$ iqos_cli device
+IQOS ILUMA i PRIME  via USB
+Stick counter  4614  (C9-8E, lifetime sticks on this holder)
+Counters       C0-14=7 C0-17=1129 C0-18=90 C0-1D=692 C0-1E=3572 C9-17=1078 C9-18=13 C9-20=3567 C9-8E=4614
+```
+
+### Sync
+
+```console
+$ iqos_cli sync
+09:01 counter 4614 remembered as the starting point; new sticks will be counted from now on
+$ iqos_cli sync
+11:42 2 new stick(s) at ~10:05, 11:10 — today: 9
+```
+
+### History
+
+```console
+$ iqos_cli history --days 5
+Mon 16 Nov   12  ████████████████████████░░░░░░
+Tue 17 Nov   15  ██████████████████████████████
+Wed 18 Nov    9  ██████████████████░░░░░░░░░░░░
+Thu 19 Nov   10  ████████████████████░░░░░░░░░░
+Fri 20 Nov    7  ██████████████░░░░░░░░░░░░░░░░
+limit 15 per day
+```
+
+### Scripting
+
+```bash
+iqos_cli status --json | jq '.today'                # e.g. for a status bar
+iqos_cli export > sticks.csv
+iqos_cli add --at 07:45                             # forgot to log one
+```
+
+## 🍎 macOS App
+
+<div align="center">
+<img src="docs/history.png" width="280" alt="History"> <img src="docs/settings.png" width="280" alt="Settings"> <img src="docs/main-dark.png" width="280" alt="Dark mode">
+</div>
+
+**Install from a release:** download `StickTracker-macos.zip`, unzip it, move `StickTracker.app` to `/Applications`, then
+right-click → **Open** the first time. The build is not notarized. Add the widget via right-click on the desktop →
+**Edit Widgets** → *StickTracker*.
+
+**Build from source** (macOS 13+, Swift 5.9; Xcode only needed for the widget's signing certificate):
+
+```bash
+cd macos
+./install.sh      # builds, installs to /Applications, registers the widget, launches
+```
+
+Notes:
+- **The widget needs a real code signature.** macOS hides ad-hoc-signed widgets, so `build_app.sh` signs with your
+  *Apple Development* certificate when one exists (Xcode → Settings → Accounts → Manage Certificates). The extension is
+  linked with `-e _NSExtensionMain`. Without it ExtensionFoundation crashes at launch.
+- Links handled by the app: `sticktracker://add[?at=ISO8601]`, `sticktracker://undo`, `sticktracker://open`.
+
+## 🔢 How Stick Counting Works
+
+- The holder's telemetry counter `0x8E` (address `0xC9`) grows by exactly **1 per heated stick**. Tested on ILUMA i PRIME:
+  it doesn't move when the device wakes up or the holder is taken out. Other counters (`C0-1E`, `C9-20`, `C0-17`) also
+  grow on wake-ups, so they are not used.
+- The holder answers **only while it sits in the charger case**. Readings without it are skipped and nothing is lost:
+  the next reading with the holder catches up.
+- The device does not say *when* a stick was smoked, only that the counter went up between two readings. Short gaps
+  (≤ 3 h) are split evenly. Longer gaps follow your hour-of-day pattern of the last 30 days. Frequent USB polling (`watch`, or the app)
+  gives the most accurate times.
+- The stick-by-stick history the official app shows is behind an authenticated PMI cloud session. This project doesn't try to
+  bypass it.
+
+## 🔬 Protocol Notes
+
+SCP frames are identical over USB and BLE: `00 <addr> <header> …`. Addresses: `C0` is the charger case, `C9` is the holder.
+The header has bits `0x80` (response), `0x20` (error) and `0x10` (extended: length in byte 3, CRC-16/OPENSAFETY-B,
+poly `0x755B`, little-endian at the end). Classic frames end with CRC-8 (poly `0x07`). Both checksums start at byte 2.
+
+| Transport | Details |
+|---|---|
+| USB HID | VID `0x2759`, PID `0x0003`, usage page `0xFF00`, 64-byte reports. `0x3F` carries a whole frame `[3F, len, frame w/o prefix]`; `0x40` carries segments `[40, len+1, (0x80 if first)\|parts left, data]` |
+| Bluetooth LE | Service `daebb240-b041-11e4-9e45-0002a5d5c51b`; commands `e16c6e20-b041-11e4-a4c3-0002a5d5c51b` (write with response + notify; each notification starts with "parts left"); battery `f8a54120-b041-11e4-9be7-0002a5d5c51b` (level in byte 2). ILUMA i PRIME advertises without a name |
+
+| Read command | Result |
+|---|---|
+| `10 02 01 01` (telemetry) | 8-byte records: value u16 LE at [4..5], tag at [7] |
+| `00 04` | Device clock: `DA 07 01 01` (epoch 2010-01-01) + seconds u32 LE |
+| `00 06` | List of supported classic commands |
+| `01 02` | Error `03 00` — protected (stick history) |
+
+Only read commands were used. The classic command set includes reset and lock commands, and none of them are sent.
+
+## 🛠 Troubleshooting
+
+### `no IQOS found on USB`
+- Use a **data** cable. Many USB-C cables only charge. The case should show up as *IQOS ILUMA…* in the system's USB device list.
+- Wake the device (press the button or take the holder out), then plug it in again. A sleeping case may drop off the USB bus.
+- Connect directly, not through a monitor or hub.
+- **Linux:** install the [udev rule](#linux-usb-permissions).
+
+### `holder is not in the case`
+The stick counter lives in the holder, which answers only while docked. Put it back in the case and run `sync` again.
+
+### Bluetooth: device not found
+Wake the device and turn off Bluetooth in the IQOS phone app, because the holder only talks to one host at a time. On
+macOS, allow Bluetooth for your terminal app in *System Settings → Privacy & Security → Bluetooth*.
+
+### `StickTracker.app is running and already counts sticks`
+On macOS the app owns the counting. Use `iqos_cli device` to only read, or `--data` for a separate log.
+
+### The widget does not appear in the gallery (macOS)
+Build with an *Apple Development* certificate (see [macOS App](#-macos-app)). If `codesign` says `unable to build chain`,
+install Apple's [WWDR G3 intermediate certificate](https://www.apple.com/certificateauthority/).
+
+## 🧑‍💻 Development
+
+```bash
+cargo test                                   # protocol and log tests (real device frames)
+cargo clippy -- -D warnings
+cargo run -- -v device                       # with raw frames
+
+cd macos
+swift build -c release
+.build/release/StickTracker --selftest       # protocol, counting, history, achievements
+.build/release/StickTracker --snapshot out/  # render the UI to PNGs with demo data (--full, --stress)
+```
+
+Releases are built by GitHub Actions when you push a `v*` tag. The workflow builds Linux x86_64/ARM64, Windows x64 and
+universal macOS binaries, then publishes them with `SHA256SUMS.txt`.
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. Especially useful:
+- Reports from **other ILUMA models**. Please include the output of `iqos_cli -v device --json` with the holder docked,
+  and say whether `stickCounter` grows by one per stick.
+- Testing on **Linux and Windows** (USB and Bluetooth).
+- Localizing the macOS app (it is in English).
+
+## ⚠️ Disclaimer
+
+This is an independent, unofficial project. It is not affiliated with, endorsed by, or connected to Philip Morris
+International. IQOS and ILUMA are trademarks of their respective owners. Use at your own risk: the tools only send
+read-only commands, but no warranty is given.
+
+Tobacco and nicotine products are harmful. This tool is meant to help you see and reduce your consumption.
+
+## 📄 License
+
+[MIT](LICENSE)

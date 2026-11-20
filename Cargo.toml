@@ -1,0 +1,32 @@
+[package]
+name = "iqos_cli"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Stick tracker and device reader for IQOS ILUMA (USB HID and Bluetooth LE)"
+license = "MIT"
+readme = "README.md"
+keywords = ["iqos", "iluma", "ble", "hid", "cli"]
+categories = ["command-line-utilities", "hardware-support"]
+
+[[bin]]
+name = "iqos_cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+btleplug = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+colored = "2"
+dirs = "5"
+futures = "0.3"
+hidapi = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+uuid = "1"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
