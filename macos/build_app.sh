@@ -15,8 +15,13 @@ else
 fi
 APP=build/StickTracker.app
 # Sign with an Apple Development certificate when available (macOS hides ad-hoc-signed widgets), else ad-hoc.
-SIGN=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')
-SIGN=${SIGN:--}
+# SIGN_IDENTITY=- forces ad-hoc (used for public releases: no personal name in the signature).
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    SIGN="$SIGN_IDENTITY"
+else
+    SIGN=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')
+    SIGN=${SIGN:--}
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/StickTracker" "$APP/Contents/MacOS/"

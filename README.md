@@ -138,6 +138,19 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 
 ## 📦 Installation
 
+### One-Line Install
+
+| What | Command |
+|---|---|
+| **macOS app** (menu bar) | `curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install-app.sh \| sh` |
+| **Windows app** (tray), PowerShell | `irm https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install-tray.ps1 \| iex` |
+| **CLI**, macOS / Linux | `curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.sh \| sh` |
+| **CLI**, Windows PowerShell | `irm https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.ps1 \| iex` |
+
+Every script downloads the latest release, verifies it against `SHA256SUMS.txt` and installs it. The app installers
+also start the app. The macOS app installer clears the Gatekeeper quarantine flag, so the unsigned app opens without a
+warning (see [Gatekeeper](#gatekeeper-the-app-cant-be-opened-macos)).
+
 ### Installer Script (macOS / Linux)
 
 ```bash
@@ -350,9 +363,22 @@ iqos_cli add --at 07:45                             # forgot to log one
 <img src="docs/history.png" width="280" alt="History"> <img src="docs/settings.png" width="280" alt="Settings"> <img src="docs/main-dark.png" width="280" alt="Dark mode">
 </div>
 
-**Install from a release:** download `StickTracker-macos.zip`, unzip it, move `StickTracker.app` to `/Applications`, then
-right-click → **Open** the first time. The build is not notarized. Add the widget via right-click on the desktop →
-**Edit Widgets** → *StickTracker*.
+**Install in one command** (Apple Silicon and Intel):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install-app.sh | sh
+```
+
+**Or manually:** download `StickTracker-macos.zip` from [Releases](https://github.com/yxod/iqos_cli/releases), unzip
+it, move `StickTracker.app` to `/Applications` and open it. The first launch is blocked by Gatekeeper because the
+release is not signed with a paid Apple certificate. See the [Gatekeeper](#gatekeeper-the-app-cant-be-opened-macos)
+steps below.
+
+> [!NOTE]
+> **The desktop widget needs your own build.** macOS only shows widgets from apps signed with a real developer
+> certificate. The release is signed ad-hoc, so the menu-bar app works fully but the widget won't appear. To get the
+> widget, build the app yourself with a free *Apple Development* certificate (below), then add it via right-click on
+> the desktop → **Edit Widgets** → *StickTracker*.
 
 **Build from source** (macOS 13+, Swift 5.9; Xcode only needed for the widget's signing certificate):
 
@@ -369,9 +395,17 @@ Notes:
 
 ## 🪟 Windows Tray App
 
-Download `StickTracker-windows-x86_64.zip` from [Releases](https://github.com/yxod/iqos_cli/releases), unzip it and run
-`StickTracker.exe`. SmartScreen may warn because the build is not code-signed: choose **More info → Run anyway**. The
-icon appears in the notification area. Drag it out of the overflow (^) to keep it visible.
+**Install in one command** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install-tray.ps1 | iex
+```
+
+This installs to `%LOCALAPPDATA%\StickTracker`, adds a Start menu shortcut and starts the app.
+
+**Or manually:** download `StickTracker-windows-x86_64.zip` from [Releases](https://github.com/yxod/iqos_cli/releases),
+unzip it and run `StickTracker.exe`. SmartScreen may warn because the build is not code-signed: choose **More info →
+Run anyway**. The icon appears in the notification area. Drag it out of the overflow (^) to keep it visible.
 
 - **Icon** — today's count. Gray: none yet. Blue: under the limit. Orange: close to it. Red: over it. Hover for the time since the last stick.
 - **Menu** — today/limit, last stick, week/month/spending, *Log a stick*, *Undo*, *Sync now (USB)*, *Sync via Bluetooth*,
@@ -445,8 +479,36 @@ service. If that fails too, pass it with `--model`, e.g. `iqos_cli --model iluma
 ### `StickTracker.app is running and already counts sticks`
 On macOS the app owns the counting. Use `iqos_cli device` to only read, or `--data` for a separate log.
 
+### Gatekeeper: "the app can't be opened" (macOS)
+
+The release builds are not notarized by Apple, so macOS blocks the first launch of a downloaded copy with *"Apple could
+not verify StickTracker is free of malware"*. This is expected for free open-source builds. Choose one way:
+
+**A. Terminal (fastest):** remove the quarantine flag, then open the app normally.
+
+```bash
+xattr -dr com.apple.quarantine /Applications/StickTracker.app
+open /Applications/StickTracker.app
+```
+
+For a manually downloaded CLI binary:
+
+```bash
+xattr -d com.apple.quarantine ./iqos_cli
+```
+
+**B. System Settings:**
+1. Try to open the app once and click **Done** in the warning.
+2. Open **System Settings → Privacy & Security** and scroll down to *Security*.
+3. Next to *"StickTracker" was blocked to protect your Mac*, click **Open Anyway**. Confirm with your password or Touch ID.
+4. Open the app again and click **Open Anyway**.
+
+On macOS 15 and later, right-click → **Open** no longer skips this check, so use A or B. The one-line installers
+download with `curl`, which doesn't set the quarantine flag, and also clear it, so they skip this step.
+
 ### The widget does not appear in the gallery (macOS)
-Build with an *Apple Development* certificate (see [macOS App](#-macos-app)). If `codesign` says `unable to build chain`,
+Release builds are signed ad-hoc and macOS hides ad-hoc widgets. Build the app yourself with an *Apple Development*
+certificate (see [macOS App](#-macos-app)). If `codesign` says `unable to build chain`,
 install Apple's [WWDR G3 intermediate certificate](https://www.apple.com/certificateauthority/).
 
 ## 🧑‍💻 Development
@@ -462,8 +524,8 @@ swift build -c release
 .build/release/StickTracker --snapshot out/  # render the UI to PNGs with demo data (--full, --stress)
 ```
 
-`scripts/package-app.sh` builds the universal, signed `StickTracker-macos.zip` for a release (signing needs your
-certificate, so the app is not built in CI). Releases are built by GitHub Actions when you push a `v*` tag. The workflow builds Linux x86_64/ARM64, Windows x64 and
+`scripts/package-app.sh` builds the universal `StickTracker-macos.zip` for a release. It is signed ad-hoc, so no
+personal certificate ends up in public files. Releases are built by GitHub Actions when you push a `v*` tag. The workflow builds Linux x86_64/ARM64, Windows x64 and
 universal macOS binaries, then publishes them with `SHA256SUMS.txt`.
 
 ## 🤝 Contributing
