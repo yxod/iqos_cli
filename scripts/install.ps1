@@ -1,8 +1,8 @@
 # iqos_cli installer for Windows.
-#   irm https://raw.githubusercontent.com/__REPO__/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.ps1 | iex
 # Options: $env:IQOS_CLI_VERSION = "v1.0.0"; $env:IQOS_CLI_INSTALL_DIR = "C:\tools"
 $ErrorActionPreference = "Stop"
-$Repo = "__REPO__"
+$Repo = "yxod/iqos_cli"
 $Version = if ($env:IQOS_CLI_VERSION) { $env:IQOS_CLI_VERSION } else { "latest" }
 $Asset = "iqos_cli-windows-x86_64.zip"
 $Base = if ($Version -eq "latest") { "https://github.com/$Repo/releases/latest/download" } else { "https://github.com/$Repo/releases/download/$Version" }

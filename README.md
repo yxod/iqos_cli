@@ -9,7 +9,7 @@ A cross-platform command-line tool, a macOS menu-bar app with a desktop widget, 
 [![Swift](https://img.shields.io/badge/swift-5.9%2B-F05138.svg?style=flat-square&logo=swift&logoColor=white)](https://swift.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg?style=flat-square)](#-platform-support)
-[![CI](https://github.com/__REPO__/actions/workflows/ci.yml/badge.svg)](https://github.com/__REPO__/actions/workflows/ci.yml)
+[![CI](https://github.com/yxod/iqos_cli/actions/workflows/ci.yml/badge.svg)](https://github.com/yxod/iqos_cli/actions/workflows/ci.yml)
 
 [Features](#-features) • [Installation](#-installation) • [Quick Start](#-quick-start) • [Commands](#-commands-reference) • [macOS App](#-macos-app) • [Windows App](#-windows-tray-app) • [Contributing](#-contributing)
 
@@ -141,28 +141,28 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 ### Installer Script (macOS / Linux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.sh | sh
 ```
 
 The script picks the right release for your OS and CPU, checks it against `SHA256SUMS.txt` and installs `iqos_cli` to
 `~/.local/bin` (or `/usr/local/bin`). Options:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | IQOS_CLI_VERSION=v1.0.0 sh
-curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | IQOS_CLI_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.sh | IQOS_CLI_VERSION=v1.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.sh | IQOS_CLI_INSTALL_DIR="$HOME/bin" sh
 ```
 
 ### Installer Script (Windows, PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/__REPO__/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.ps1 | iex
 ```
 
 Installs to `%LOCALAPPDATA%\iqos_cli` and adds it to your user `PATH`.
 
 ### Manual Download
 
-Grab a package from [Releases](https://github.com/__REPO__/releases):
+Grab a package from [Releases](https://github.com/yxod/iqos_cli/releases):
 
 | File | Platform |
 |---|---|
@@ -178,7 +178,7 @@ Grab a package from [Releases](https://github.com/__REPO__/releases):
 Requires **Rust 1.92+** ([rustup.rs](https://rustup.rs/)). On Linux also install `libudev-dev libdbus-1-dev pkg-config`.
 
 ```bash
-git clone https://github.com/__REPO__.git
+git clone https://github.com/yxod/iqos_cli.git
 cd iqos_cli
 cargo build --release
 ./target/release/iqos_cli --help
@@ -369,7 +369,7 @@ Notes:
 
 ## 🪟 Windows Tray App
 
-Download `StickTracker-windows-x86_64.zip` from [Releases](https://github.com/__REPO__/releases), unzip it and run
+Download `StickTracker-windows-x86_64.zip` from [Releases](https://github.com/yxod/iqos_cli/releases), unzip it and run
 `StickTracker.exe`. SmartScreen may warn because the build is not code-signed: choose **More info → Run anyway**. The
 icon appears in the notification area. Drag it out of the overflow (^) to keep it visible.
 

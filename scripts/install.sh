@@ -1,10 +1,10 @@
 #!/bin/sh
 # iqos_cli installer for macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/__REPO__/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/yxod/iqos_cli/main/scripts/install.sh | sh
 # Options (environment): IQOS_CLI_VERSION=v1.0.0  IQOS_CLI_INSTALL_DIR=$HOME/bin
 set -eu
 
-REPO="__REPO__"
+REPO="yxod/iqos_cli"
 VERSION="${IQOS_CLI_VERSION:-latest}"
 
 case "$(uname -s)" in
