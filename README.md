@@ -43,8 +43,14 @@ A cross-platform command-line tool, a macOS menu-bar app with a desktop widget, 
 ## 📖 Overview
 
 The IQOS ILUMA holder keeps a **lifetime counter of heated sticks**. This project reads that counter, either from the
-charger case over a USB cable or over Bluetooth LE. Every increase is turned into a timestamped entry in a local stick log.
+charger case over a USB cable or over Bluetooth LE. Every increase is turned into an entry in a local stick log.
 From the log you get today's count against a daily limit, time since the last stick, history, spending and streaks.
+
+> [!IMPORTANT]
+> **Stick counts are exact, but the times of device-counted sticks are estimates.** The device only reports *how many*
+> sticks were used since the last reading, not *when*. Each stick's time is a guess, and it can be hours off when the
+> device wasn't read for a long time. Treat time-of-day statistics (last stick, intervals, hour-of-day charts) as rough
+> indications. Sticks you log by hand keep their exact time. See [How Stick Counting Works](#-how-stick-counting-works).
 
 - **`iqos_cli`** — a one-binary command-line tool for macOS, Linux and Windows. It reads the device, keeps the log
   (`sync`/`watch`), prints statistics and **controls the device**: brightness, vibration, FlexPuff, FlexBattery,
@@ -79,7 +85,9 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 **iqos_cli**
 - **Device reading** — the stick counter, every telemetry counter and the battery level, over **USB HID** or **Bluetooth LE**
 - **Automatic counting** — `sync` turns counter growth into sticks; `watch` keeps syncing on a schedule
-- **Smart timestamps** — sticks found after a long gap (overnight, a day without the cable) are spread over your usual hours instead of piling up at the reading time
+- **Estimated timestamps** — the device doesn't record when a stick was smoked, so times are guessed. Sticks found
+  after a long gap (overnight, a day without the cable) are spread over your usual hours instead of piling up at the
+  reading time. These times are **approximate** and marked with `~`.
 - **Statistics** — today vs. limit, time since last stick, average interval, week, month, spending, packs
 - **History** — per-day bar chart, the sticks of any day, manual `add`/`undo`
 - **Export** — CSV or JSON; every command supports `--json`
@@ -300,7 +308,7 @@ Counters       C0-14=7 C0-17=1129 C0-18=90 C0-1D=692 C0-1E=3572 C9-17=1078 C9-18
 $ iqos_cli sync
 09:01 counter 4614 remembered as the starting point; new sticks will be counted from now on
 $ iqos_cli sync
-11:42 2 new stick(s) at ~10:05, 11:10 — today: 9
+11:42 2 new stick(s) at ~10:05, ~11:10 (estimated) — today: 9
 ```
 
 ### History
@@ -382,9 +390,16 @@ Data: `%APPDATA%\iqos_cli\data.json`, shared with `iqos_cli`. Build from source 
   grow on wake-ups, so they are not used.
 - The holder answers **only while it sits in the charger case**. Readings without it are skipped and nothing is lost:
   the next reading with the holder catches up.
-- The device does not say *when* a stick was smoked, only that the counter went up between two readings. Short gaps
-  (≤ 3 h) are split evenly. Longer gaps follow your hour-of-day pattern of the last 30 days. Frequent USB polling (`watch`, or the app)
-  gives the most accurate times.
+- **Times are estimates, not measurements.** The device does not say *when* a stick was smoked, only that the counter
+  went up between two readings. The time assigned to each new stick is a guess within that gap:
+  - gaps up to 3 h: sticks are spread evenly across the gap;
+  - longer gaps: sticks follow your hour-of-day pattern from the last 30 days. Without enough history they are placed
+    at the reading time.
+
+  The error grows with the gap. With USB polling every 2 minutes (`watch`, or the apps) times are usually within a
+  couple of minutes. After a night or a day without reading they can be hours off. Counts and daily totals are not
+  affected. Device-counted sticks are shown as *device* / *auto* with a `~` before the time, and you can correct them
+  in the macOS app's history or log sticks by hand for exact times.
 - The stick-by-stick history the official app shows is behind an authenticated PMI cloud session. This project doesn't try to
   bypass it.
 

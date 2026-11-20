@@ -631,7 +631,7 @@ struct HourlyChart: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
                 }
             }
-            Text("Average sticks per hour over \(days) days")
+            Text("Average sticks per hour over \(days) days · times are approximate")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
         }

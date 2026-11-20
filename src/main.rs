@@ -269,8 +269,15 @@ fn sync_once(path: &std::path::Path, via: Transport, timeout: u64, verbose: bool
             } else if new.is_empty() {
                 println!("{} no new sticks (counter {counter}), today: {today}", time.dimmed());
             } else {
-                let times: Vec<String> = new.iter().map(hm).collect();
-                println!("{} {} new stick(s) at ~{} — today: {}", time.dimmed(), new.len().to_string().green().bold(), times.join(", "), today.to_string().bold());
+                let times: Vec<String> = new.iter().map(|d| format!("~{}", hm(d))).collect();
+                println!(
+                    "{} {} new stick(s) at {} {} — today: {}",
+                    time.dimmed(),
+                    new.len().to_string().green().bold(),
+                    times.join(", "),
+                    "(estimated)".dimmed(),
+                    today.to_string().bold()
+                );
             }
         }
     }
@@ -399,10 +406,18 @@ fn list_day(s: &Store, day: NaiveDate, as_json: bool) -> Result<()> {
         return Ok(());
     }
     println!("{}  {}", day_label(day).bold(), format!("{} stick{}", list.len(), if list.len() == 1 { "" } else { "s" }).dimmed());
+    let any_auto = list.iter().any(|e| s.is_auto(e));
     for (i, e) in list.iter().enumerate() {
         let gap = if i > 0 { format!("  +{}", ago(*e - list[i - 1])).dimmed().to_string() } else { String::new() };
-        let src = if s.is_auto(e) { "device".dimmed().to_string() } else { "manual".to_string() };
-        println!("  {}  {src}{gap}", hm(e));
+        let (time, src) = if s.is_auto(e) {
+            (format!("~{}", hm(e)), "device".dimmed().to_string())
+        } else {
+            (format!(" {}", hm(e)), "manual".to_string())
+        };
+        println!("  {time}  {src}{gap}");
+    }
+    if any_auto {
+        println!("{}", "~ device-counted: the device doesn't record times, so these are estimates".dimmed());
     }
     Ok(())
 }

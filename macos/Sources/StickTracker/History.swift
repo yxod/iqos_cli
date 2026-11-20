@@ -268,13 +268,13 @@ struct EventRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(date.formatted(Date.FormatStyle(locale: Theme.locale).hour().minute()))
+            Text((store.isAuto(date) ? "~" : "") + date.formatted(Date.FormatStyle(locale: Theme.locale).hour().minute()))
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .frame(width: 44, alignment: .leading)
             if store.isAuto(date) {
                 Chip(text: "auto", symbol: "sensor.tag.radiowaves.forward")
-                    .help("Counted from the device counter; the time is approximate")
+                    .help("Counted from the device counter. The device doesn't record when a stick was smoked, so this time is an estimate.")
             } else {
                 Chip(text: "manual", symbol: "hand.tap")
             }

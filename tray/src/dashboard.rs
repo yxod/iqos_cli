@@ -81,7 +81,8 @@ pub fn html(s: &Store) -> String {
         .rev()
         .map(|e| {
             format!(
-                "<li>{} <span>{}</span></li>",
+                "<li>{}{} <span>{}</span></li>",
+                if s.is_auto(e) { "~" } else { "" },
                 e.with_timezone(&Local).format("%H:%M"),
                 if s.is_auto(e) { "device" } else { "manual" }
             )
@@ -109,8 +110,10 @@ li{{padding:3px 0;font-variant-numeric:tabular-nums}} li span{{color:var(--muted
 <div class="card"><div class="k">Spent this month</div><div class="v">{spent:.0} {cur}</div></div>
 </div>
 <div class="card"><h2>Last 30 days</h2><svg viewBox="0 0 {w} {h}">{bars}</svg></div><br>
-<div class="card"><h2>By hour of day (30 days)</h2><svg viewBox="0 0 {w} 165">{hbars}</svg></div><br>
-<div class="card"><h2>Today</h2><ul>{list}</ul></div>
+<div class="card"><h2>By hour of day (30 days)</h2><svg viewBox="0 0 {w} 165">{hbars}</svg>
+<p class="k">Approximate: the device doesn't record when a stick was smoked, so times of device-counted sticks are estimated.</p></div><br>
+<div class="card"><h2>Today</h2><ul>{list}</ul>
+<p class="k">~ estimated time (counted from the device). Counts are exact; times can be off, especially after long gaps between readings.</p></div>
 </main></body></html>"##,
         date = now.format("%A, %d %B %Y"),
         time = now.format("%H:%M"),
