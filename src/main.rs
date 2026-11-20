@@ -1,5 +1,6 @@
 //! iqos_cli — stick tracker and device reader for IQOS ILUMA.
 
+mod control;
 mod device;
 mod protocol;
 mod store;
@@ -18,7 +19,7 @@ use device::Transport;
 use store::{start_of_day, start_of_month, start_of_week, Store, SyncResult};
 
 #[derive(Parser)]
-#[command(name = "iqos_cli", version, about = "Stick tracker and device reader for IQOS ILUMA (USB and Bluetooth)")]
+#[command(name = "iqos_cli", version, about = "Stick tracker, device reader and controller for IQOS ILUMA (USB and Bluetooth)")]
 struct Cli {
     /// Data file (default: shared with StickTracker.app on macOS, user data dir elsewhere)
     #[arg(long, global = true, env = "IQOS_CLI_DATA")]
@@ -29,6 +30,12 @@ struct Cli {
     /// Print raw device frames to stderr
     #[arg(short, long, global = true)]
     verbose: bool,
+    /// Device model when it cannot be detected: iluma, iluma-prime, iluma-one, iluma-i, iluma-i-prime, iluma-i-one
+    #[arg(long, global = true)]
+    model: Option<String>,
+    /// Bluetooth scan timeout, seconds
+    #[arg(long, global = true, default_value_t = 20)]
+    timeout: u64,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -55,20 +62,15 @@ enum Cmd {
     Undo,
     /// All sticks as CSV (or JSON with --json)
     Export,
-    /// Read counters and battery from the device
+    /// Read the stick counter, telemetry counters and battery (USB or Bluetooth)
     Device {
         #[arg(long, value_enum, default_value_t = Transport::Auto)]
         via: Transport,
-        /// Bluetooth scan timeout, seconds
-        #[arg(long, default_value_t = 20)]
-        timeout: u64,
     },
     /// Read the device and record sticks smoked since the previous sync
     Sync {
         #[arg(long, value_enum, default_value_t = Transport::Auto)]
         via: Transport,
-        #[arg(long, default_value_t = 20)]
-        timeout: u64,
     },
     /// Keep syncing every N minutes (Ctrl+C to stop)
     Watch {
@@ -76,8 +78,33 @@ enum Cmd {
         every: u64,
         #[arg(long, value_enum, default_value_t = Transport::Usb)]
         via: Transport,
-        #[arg(long, default_value_t = 20)]
-        timeout: u64,
+    },
+    /// Model, serial number, firmware, product numbers, battery voltage (Bluetooth)
+    Info,
+    /// Battery level and voltage (Bluetooth)
+    Battery,
+    /// Lifetime stick count, days used, battery voltage (Bluetooth)
+    Diagnosis,
+    /// Show or set LED brightness: high | low (Bluetooth)
+    Brightness { level: Option<String> },
+    /// Show or set vibration: <heating|starting|puffend|terminated|charge> <on|off> ... (Bluetooth)
+    Vibration { settings: Vec<String> },
+    /// FlexPuff: on | off | status — ILUMA i / i PRIME (Bluetooth)
+    Flexpuff { state: Option<String> },
+    /// FlexBattery: performance | eco | pause <on|off> — ILUMA i / i PRIME (Bluetooth)
+    Flexbattery { args: Vec<String> },
+    /// Smart Gesture: on | off (Bluetooth)
+    Smartgesture { state: String },
+    /// AutoStart: on | off | status — ILUMA i series (Bluetooth)
+    Autostart { state: Option<String> },
+    /// Lock the device (Bluetooth)
+    Lock,
+    /// Unlock the device (Bluetooth)
+    Unlock,
+    /// Vibrate the device to find it, until Enter (or --seconds) (Bluetooth)
+    Findmyiqos {
+        #[arg(long)]
+        seconds: Option<u64>,
     },
     /// Show or change settings: limit, pack-price, pack-size, currency
     Config { key: Option<String>, value: Option<String> },
@@ -136,16 +163,17 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Export => export(&Store::load(&path)?, cli.json),
-        Cmd::Device { via, timeout } => {
-            let r = device::read(via, StdDuration::from_secs(timeout), cli.verbose)?;
+        Cmd::Device { via } => {
+            let r = device::read(via, StdDuration::from_secs(cli.timeout), cli.verbose)?;
             print_reading(&r, cli.json);
             Ok(())
         }
-        Cmd::Sync { via, timeout } => {
+        Cmd::Sync { via } => {
             refuse_if_app(app)?;
-            sync_once(&path, via, timeout, cli.verbose, cli.json)
+            sync_once(&path, via, cli.timeout, cli.verbose, cli.json)
         }
-        Cmd::Watch { every, via, timeout } => {
+        Cmd::Watch { every, via } => {
+            let timeout = cli.timeout;
             refuse_if_app(app)?;
             let every = every.max(1);
             println!("Syncing every {every} min — Ctrl+C to stop.");
@@ -157,6 +185,55 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Config { key, value } => config(&path, key, value, cli.json),
+        cmd => {
+            use control::{parse_on_off, Action};
+            let action = match cmd {
+                Cmd::Info => Action::Info,
+                Cmd::Battery => Action::Battery,
+                Cmd::Diagnosis => Action::Diagnosis,
+                Cmd::Brightness { level } => Action::Brightness(match level.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                    None => None,
+                    Some("high") => Some(iqos::BrightnessLevel::High),
+                    Some("low") => Some(iqos::BrightnessLevel::Low),
+                    Some(o) => bail!("brightness must be high or low, got '{o}'"),
+                }),
+                Cmd::Vibration { settings } => {
+                    if !settings.len().is_multiple_of(2) {
+                        bail!("usage: iqos_cli vibration <flag> <on|off> [<flag> <on|off> ...]");
+                    }
+                    let pairs: Result<Vec<_>> = settings
+                        .chunks(2)
+                        .map(|c| Ok((c[0].to_ascii_lowercase(), parse_on_off(&c[1])?)))
+                        .collect();
+                    Action::Vibration(pairs?)
+                }
+                Cmd::Flexpuff { state } => Action::FlexPuff(match state.as_deref() {
+                    None | Some("status") => None,
+                    Some(v) => Some(parse_on_off(v)?),
+                }),
+                Cmd::Flexbattery { args } => {
+                    let a: Vec<String> = args.iter().map(|x| x.to_ascii_lowercase()).collect();
+                    match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                        [] => Action::FlexBattery { mode: None, pause: None },
+                        ["performance"] => Action::FlexBattery { mode: Some(iqos::FlexBatteryMode::Performance), pause: None },
+                        ["eco"] => Action::FlexBattery { mode: Some(iqos::FlexBatteryMode::Eco), pause: None },
+                        ["pause", v] => Action::FlexBattery { mode: None, pause: Some(parse_on_off(v)?) },
+                        _ => bail!("usage: iqos_cli flexbattery [performance | eco | pause <on|off>]"),
+                    }
+                }
+                Cmd::Smartgesture { state } => Action::SmartGesture(parse_on_off(&state)?),
+                Cmd::Autostart { state } => Action::AutoStart(match state.as_deref() {
+                    None | Some("status") => None,
+                    Some(v) => Some(parse_on_off(v)?),
+                }),
+                Cmd::Lock => Action::Lock,
+                Cmd::Unlock => Action::Unlock,
+                Cmd::Findmyiqos { seconds } => Action::FindMyIqos { seconds },
+                _ => unreachable!(),
+            };
+            let model = cli.model.as_deref().map(control::parse_model).transpose()?;
+            control::run(action, model, StdDuration::from_secs(cli.timeout), cli.verbose, cli.json)
+        }
     }
 }
 

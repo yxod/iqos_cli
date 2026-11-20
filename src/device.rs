@@ -138,10 +138,10 @@ pub mod uuids {
     pub const SCP: Uuid = Uuid::from_u128(0xe16c6e20_b041_11e4_a4c3_0002a5d5c51b);
 }
 
-pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> {
-    use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter, WriteType};
+/// Scans for an IQOS. ILUMA i PRIME advertises without a name, so the service UUID is matched as well.
+pub async fn find_peripheral(scan_timeout: Duration, verbose: bool) -> Result<(btleplug::platform::Peripheral, String)> {
+    use btleplug::api::{Central, Manager as _, Peripheral as _, ScanFilter};
     use btleplug::platform::Manager;
-    use futures::StreamExt;
 
     let manager = Manager::new().await.context("Bluetooth is not available")?;
     let adapter = manager
@@ -151,10 +151,8 @@ pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> 
         .next()
         .ok_or_else(|| anyhow!("no Bluetooth adapter found"))?;
     adapter.start_scan(ScanFilter::default()).await.context("cannot start Bluetooth scan")?;
-
-    // ILUMA i PRIME advertises without a name, so match the IQOS service UUID as well.
     let deadline = Instant::now() + scan_timeout;
-    let (peripheral, name) = 'scan: loop {
+    let found = 'scan: loop {
         for p in adapter.peripherals().await? {
             if let Ok(Some(props)) = p.properties().await {
                 let name = props.local_name.clone().unwrap_or_default();
@@ -171,9 +169,16 @@ pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> 
     };
     let _ = adapter.stop_scan().await;
     if verbose {
-        eprintln!("found {name}, connecting");
+        eprintln!("found {}", found.1);
     }
+    Ok(found)
+}
 
+pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> {
+    use btleplug::api::{Peripheral as _, WriteType};
+    use futures::StreamExt;
+
+    let (peripheral, name) = find_peripheral(scan_timeout, verbose).await?;
     peripheral.connect().await.context("cannot connect")?;
     let result = async {
         peripheral.discover_services().await?;

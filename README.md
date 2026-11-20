@@ -2,12 +2,12 @@
 
 <div align="center">
 
-**Count your IQOS ILUMA sticks automatically — straight from the device's own counter, over USB or Bluetooth.**
+**Count your IQOS ILUMA sticks automatically — straight from the device's own counter, over USB or Bluetooth — and control the device from the terminal.**
 A cross-platform command-line tool, plus a macOS menu-bar app with a desktop widget.
 
-[![Rust](https://img.shields.io/badge/rust-1.80%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.92%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![Swift](https://img.shields.io/badge/swift-5.9%2B-F05138.svg?style=flat-square&logo=swift&logoColor=white)](https://swift.org/)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg?style=flat-square)](#-platform-support)
 [![CI](https://github.com/__REPO__/actions/workflows/ci.yml/badge.svg)](https://github.com/__REPO__/actions/workflows/ci.yml)
 
@@ -46,7 +46,8 @@ charger case over a USB cable or over Bluetooth LE. Every increase is turned int
 From the log you get today's count against a daily limit, time since the last stick, history, spending and streaks.
 
 - **`iqos_cli`** — a one-binary command-line tool for macOS, Linux and Windows. It reads the device, keeps the log
-  (`sync`/`watch`) and prints statistics. Use `--json` for scripts and status bars.
+  (`sync`/`watch`), prints statistics and **controls the device**: brightness, vibration, FlexPuff, FlexBattery,
+  Smart Gesture, AutoStart, lock/unlock and Find My IQOS. Use `--json` for scripts and status bars.
 - **StickTracker.app** — a native macOS menu-bar app. It polls the device in the background and has a desktop widget,
   notifications, a history calendar and achievements.
 
@@ -58,13 +59,16 @@ Both use the same data file on macOS, so the CLI and the app always agree.
 iqos_cli (Rust, cross-platform)          StickTracker.app (Swift, macOS)
 ├─ src/protocol.rs  SCP frames, CRC      ├─ StickCore   SCP, IOKit HID, CoreBluetooth
 ├─ src/device.rs    hidapi + btleplug    ├─ StickTracker  menu-bar UI, stats, achievements
-├─ src/store.rs     stick log, sync      └─ Widget        WidgetKit extension
+├─ src/control.rs   device control ──┐   └─ Widget        WidgetKit extension
+├─ src/store.rs     stick log, sync  └─ iqos crate (V-VX/iqos): settings commands over BLE
 └─ src/main.rs      commands, output
                     └──── shared data.json (macOS) ────┘
 ```
 
 Everything works offline and the data stays on your computer. The project contains no PMI code, keys or cloud calls.
-The protocol support comes from public descriptions and black-box observation of a device we own (see [Protocol Notes](#-protocol-notes)).
+Stick counting and USB support come from public descriptions and black-box observation of a device we own (see
+[Protocol Notes](#-protocol-notes)). Device control uses the [`iqos`](https://github.com/V-VX/iqos) crate, which also
+powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 
 ## ✨ Features
 
@@ -76,6 +80,9 @@ The protocol support comes from public descriptions and black-box observation of
 - **History** — per-day bar chart, the sticks of any day, manual `add`/`undo`
 - **Export** — CSV or JSON; every command supports `--json`
 - **Integration with the macOS app** — while StickTracker.app runs, the CLI sends edits to it instead of touching the file
+- **Device info & diagnosis** — model, serial, firmware, product numbers, battery voltage, lifetime stick count, days used
+- **Settings** — LED brightness, vibration events, FlexPuff, FlexBattery (performance/eco, pause mode), Smart Gesture, AutoStart
+- **Lock / unlock** and **Find My IQOS** (vibrate until you press Enter)
 
 **StickTracker.app (macOS)**
 - Today's count and time since the last stick right in the menu bar
@@ -93,8 +100,14 @@ The protocol support comes from public descriptions and black-box observation of
 | Read counters over Bluetooth | ✅ | ⚠️ | ⚠️ | ❌ |
 | Stick counter (`C9-8E`) | ✅ | ⚠️ | ⚠️¹ | ❌ |
 | Battery level (Bluetooth) | ✅ | ⚠️ | ⚠️ | ❌ |
+| Info, diagnosis | 🅸 | 🅸 | 🅸 | ❌ |
+| Brightness, vibration, lock/unlock, Find My IQOS | 🅸 | 🅸 | 🅸 | ❌ |
+| Smart Gesture | 🅸 | 🅸 | ILUMA, ILUMA PRIME 🅸 | ❌ |
+| AutoStart | 🅸 | 🅸 | — | ❌ |
+| FlexPuff, FlexBattery | 🅸 | ILUMA i only 🅸 | — | ❌ |
 
-✅ verified on a real device · ⚠️ same protocol family, expected to work but not yet confirmed — reports welcome · ❌ different protocol
+✅ verified on a real device · 🅸 provided by the [`iqos`](https://github.com/V-VX/iqos) crate, which declares support for these models ·
+⚠️ same protocol family, expected to work but not yet confirmed — reports welcome · ❌ different protocol · — not available on that model
 
 ¹ If your model reports the stick counter under another tag, pick it with the `counterTag` setting (the menu-bar app has a picker).
 
@@ -105,6 +118,7 @@ The protocol support comes from public descriptions and black-box observation of
 | Statistics, history, add/undo, export | ✅ | ✅ | ✅ |
 | `device` / `sync` over USB | ✅ tested | ⚠️ built by CI | ⚠️ built by CI |
 | `device` / `sync` over Bluetooth | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
+| Device control (Bluetooth) | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
 | Menu-bar app, desktop widget | ✅ | — | — |
 
 ² Tested in the macOS app. The CLI asks for Bluetooth permission for your terminal app the first time.
@@ -147,7 +161,7 @@ Grab a package from [Releases](https://github.com/__REPO__/releases):
 
 ### From Source
 
-Requires **Rust 1.80+** ([rustup.rs](https://rustup.rs/)). On Linux also install `libudev-dev libdbus-1-dev pkg-config`.
+Requires **Rust 1.92+** ([rustup.rs](https://rustup.rs/)). On Linux also install `libudev-dev libdbus-1-dev pkg-config`.
 
 ```bash
 git clone https://github.com/__REPO__.git
@@ -205,9 +219,28 @@ On macOS you can skip steps 3–4 and run [StickTracker.app](#-macos-app), which
 
 | Command | Description |
 |---|---|
-| `iqos_cli device [--via auto\|usb\|ble] [--timeout S]` | Read the stick counter, all counters and battery |
+| `iqos_cli device [--via auto\|usb\|ble]` | Read the stick counter, all counters and battery |
 | `iqos_cli sync [--via …]` | Read the device and record new sticks |
 | `iqos_cli watch [--every MIN] [--via …]` | Sync every N minutes (default: 2, USB) |
+
+### Device Control (Bluetooth)
+
+| Command | Description | Compatibility |
+|---|---|---|
+| `iqos_cli info` | Model, serial, firmware, product numbers, battery level and voltage | All ILUMA |
+| `iqos_cli battery` | Battery level and voltage | All ILUMA |
+| `iqos_cli diagnosis` | Lifetime stick count, days used, battery voltage | All ILUMA |
+| `iqos_cli brightness [high\|low]` | Show or set LED brightness | All ILUMA |
+| `iqos_cli vibration [<flag> <on\|off> ...]` | Show or set vibration. Flags: `heating`, `starting`, `puffend`, `terminated`, `charge`¹ | All ILUMA |
+| `iqos_cli flexpuff [on\|off\|status]` | FlexPuff | ILUMA i / i PRIME |
+| `iqos_cli flexbattery [performance\|eco]` | FlexBattery mode | ILUMA i / i PRIME |
+| `iqos_cli flexbattery pause <on\|off>` | FlexBattery pause mode | ILUMA i / i PRIME |
+| `iqos_cli smartgesture <on\|off>` | Smart Gesture | ILUMA, ILUMA PRIME, ILUMA i series |
+| `iqos_cli autostart [on\|off\|status]` | Start heating automatically | ILUMA i series |
+| `iqos_cli lock` / `iqos_cli unlock` | Lock / unlock the device | All ILUMA |
+| `iqos_cli findmyiqos [--seconds N]` | Vibrate until Enter is pressed (or for N seconds) | All ILUMA |
+
+¹ `charge` is available on holder-based models (ILUMA, ILUMA PRIME, ILUMA i, ILUMA i PRIME).
 
 ### Log & Settings
 
@@ -225,6 +258,8 @@ On macOS you can skip steps 3–4 and run [StickTracker.app](#-macos-app), which
 | `--json` | Machine-readable output for every command |
 | `--data <path>` / `IQOS_CLI_DATA` | Use another data file |
 | `-v`, `--verbose` | Print raw device frames to stderr |
+| `--model <model>` | Set the model when it can't be detected: `iluma`, `iluma-prime`, `iluma-one`, `iluma-i`, `iluma-i-prime`, `iluma-i-one` |
+| `--timeout <S>` | Bluetooth scan timeout (default 20 s) |
 | `-h`, `--help` / `-V`, `--version` | Help / version |
 
 Data file location: macOS `~/Library/Application Support/StickTracker/data.json` (shared with the app),
@@ -272,6 +307,19 @@ Wed 18 Nov    9  ██████████████████░░░
 Thu 19 Nov   10  ████████████████████░░░░░░░░░░
 Fri 20 Nov    7  ██████████████░░░░░░░░░░░░░░░░
 limit 15 per day
+```
+
+### Device Control
+
+```bash
+iqos_cli info
+iqos_cli brightness low
+iqos_cli vibration puffend off heating on
+iqos_cli flexbattery eco
+iqos_cli flexbattery pause on
+iqos_cli autostart off
+iqos_cli findmyiqos --seconds 10
+iqos_cli --model iluma-i-prime lock   # when the model isn't detected
 ```
 
 ### Scripting
@@ -353,6 +401,10 @@ The stick counter lives in the holder, which answers only while docked. Put it b
 Wake the device and turn off Bluetooth in the IQOS phone app, because the holder only talks to one host at a time. On
 macOS, allow Bluetooth for your terminal app in *System Settings → Privacy & Security → Bluetooth*.
 
+### `could not detect the model`
+Some devices (for example ILUMA i PRIME) advertise without a name. Then the model is taken from the Device Information
+service. If that fails too, pass it with `--model`, e.g. `iqos_cli --model iluma-i-prime info`.
+
 ### `StickTracker.app is running and already counts sticks`
 On macOS the app owns the counting. Use `iqos_cli device` to only read, or `--data` for a separate log.
 
@@ -373,7 +425,8 @@ swift build -c release
 .build/release/StickTracker --snapshot out/  # render the UI to PNGs with demo data (--full, --stress)
 ```
 
-Releases are built by GitHub Actions when you push a `v*` tag. The workflow builds Linux x86_64/ARM64, Windows x64 and
+`scripts/package-app.sh` builds the universal, signed `StickTracker-macos.zip` for a release (signing needs your
+certificate, so the app is not built in CI). Releases are built by GitHub Actions when you push a `v*` tag. The workflow builds Linux x86_64/ARM64, Windows x64 and
 universal macOS binaries, then publishes them with `SHA256SUMS.txt`.
 
 ## 🤝 Contributing
@@ -387,11 +440,13 @@ Issues and pull requests are welcome. Especially useful:
 ## ⚠️ Disclaimer
 
 This is an independent, unofficial project. It is not affiliated with, endorsed by, or connected to Philip Morris
-International. IQOS and ILUMA are trademarks of their respective owners. Use at your own risk: the tools only send
-read-only commands, but no warranty is given.
+International. IQOS and ILUMA are trademarks of their respective owners. Use at your own risk and without warranty.
+Stick counting and `device`/`sync` only send read commands. The device-control commands change settings on the
+device, as described in each command.
 
 Tobacco and nicotine products are harmful. This tool is meant to help you see and reduce your consumption.
 
 ## 📄 License
 
-[MIT](LICENSE)
+[GPL-3.0](LICENSE). Device control is built on [V-VX/iqos](https://github.com/V-VX/iqos) (GPL-3.0). Thanks to its
+authors and to [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli) for documenting the protocol and the USB transport.

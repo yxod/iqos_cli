@@ -79,7 +79,7 @@ pub fn telemetry_counters(f: &[u8]) -> Option<BTreeMap<u8, u32>> {
         return None;
     }
     let payload = &f[6..f.len() - 2];
-    if payload.len() % 8 != 0 {
+    if !payload.len().is_multiple_of(8) {
         return None;
     }
     Some(payload.chunks(8).map(|r| (r[7], u16::from_le_bytes([r[4], r[5]]) as u32)).collect())
