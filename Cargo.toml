@@ -1,6 +1,6 @@
 [package]
 name = "iqos_cli"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Stick tracker, device reader and controller for IQOS ILUMA (USB HID and Bluetooth LE)"
