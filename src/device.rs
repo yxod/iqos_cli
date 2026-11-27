@@ -134,6 +134,45 @@ fn exchange_usb(dev: &hidapi::HidDevice, verbose: bool) -> Result<BTreeMap<Strin
     Ok(counters)
 }
 
+/// Sends raw SCP commands over USB and returns the matching answer to each (for research and debugging).
+pub fn usb_query(cmds: &[Vec<u8>], verbose: bool) -> Result<Vec<Option<Vec<u8>>>> {
+    let api = hidapi::HidApi::new().context("cannot initialise HID")?;
+    let mut infos: Vec<_> = api.device_list().filter(|d| d.vendor_id() == usb::VENDOR_ID).collect();
+    infos.sort_by_key(|d| d.usage_page() != 0xFF00);
+    let info = infos.first().ok_or_else(|| anyhow!("no IQOS found on USB"))?;
+    let dev = info.open_device(&api).map_err(|e| anyhow!(permission_hint(e.to_string())))?;
+    let mut out = Vec::new();
+    for cmd in cmds {
+        if verbose {
+            eprintln!("→ {}", protocol::hex(cmd));
+        }
+        let report = usb::encode(cmd).ok_or_else(|| anyhow!("command too long"))?;
+        dev.write(&report).context("USB write failed")?;
+        let mut collector = usb::Collector::default();
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        let mut buf = [0u8; 65];
+        let mut answer = None;
+        while Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+            let n = dev.read_timeout(&mut buf, left.max(1)).context("USB read failed")?;
+            if n == 0 {
+                continue;
+            }
+            if let Some(frame) = collector.push(&buf[..n]) {
+                if verbose {
+                    eprintln!("← {}", protocol::hex(&frame));
+                }
+                if protocol::matches(cmd, &frame) {
+                    answer = Some(frame);
+                    break;
+                }
+            }
+        }
+        out.push(answer);
+    }
+    Ok(out)
+}
+
 // MARK: Bluetooth LE
 
 pub mod uuids {

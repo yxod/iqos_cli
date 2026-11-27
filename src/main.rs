@@ -103,6 +103,9 @@ enum Cmd {
         #[arg(long)]
         seconds: Option<u64>,
     },
+    /// Research: read raw registers over USB, e.g. `raw C9:85 C0:04` or `raw x:00C01002000438EF` (read requests only)
+    #[command(hide = true)]
+    Raw { regs: Vec<String> },
     /// Show or change settings: limit, pack-price, pack-size, currency
     Config { key: Option<String>, value: Option<String> },
 }
@@ -182,6 +185,38 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Config { key, value } => config(&path, key, value, cli.json),
+        Cmd::Raw { regs } => {
+            let mut cmds = Vec::new();
+            for r in &regs {
+                if let Some(hex) = r.strip_prefix("x:") {
+                    let bytes: Result<Vec<u8>, _> =
+                        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..(i + 2).min(hex.len())], 16)).collect();
+                    let f = bytes.context("bad hex frame")?;
+                    anyhow::ensure!(iqos_cli::protocol::is_valid(&f), "frame checksum is invalid");
+                    // Research tool: only read requests — classic frames without the write bit (0x40),
+                    // extended frames only as a 2-byte group/item read.
+                    let read_only = if iqos_cli::protocol::is_extended(&f) {
+                        f.len() == 8 && f[2] == 0x10 && f[3] == 0x02
+                    } else {
+                        f[2] & 0x40 == 0
+                    };
+                    anyhow::ensure!(read_only, "only read requests are allowed");
+                    cmds.push(f);
+                    continue;
+                }
+                let (net, reg) = r.split_once(':').context("use NET:REG in hex, e.g. C9:85")?;
+                let net = u8::from_str_radix(net, 16).context("bad NET")?;
+                let reg = u16::from_str_radix(reg, 16).ok().filter(|r| *r < 0x400).context("bad REG (0..3FF)")?;
+                cmds.push(iqos_cli::protocol::register_read(net, reg).to_vec());
+            }
+            for (r, a) in regs.iter().zip(device::usb_query(&cmds, cli.verbose)?) {
+                match a {
+                    Some(f) => println!("{r:>6}  {}", iqos_cli::protocol::hex(&f)),
+                    None => println!("{r:>6}  (no answer)"),
+                }
+            }
+            Ok(())
+        }
         cmd => {
             use control::{parse_on_off, Action};
             let action = match cmd {

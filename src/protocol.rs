@@ -12,6 +12,12 @@ pub const TELEMETRY_CASE: [u8; 8] = [0x00, 0xC0, 0x10, 0x02, 0x01, 0x01, 0x75, 0
 /// Same request addressed to the holder (answers only while docked in the case).
 pub const TELEMETRY_HOLDER: [u8; 8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0xD6];
 
+/// Classic register read `get(net, reg)`: `[00, net, reg & 3, reg >> 2, crc8]`.
+pub fn register_read(net: u8, reg: u16) -> [u8; 5] {
+    let a = [(reg & 3) as u8, (reg >> 2) as u8];
+    [0x00, net, a[0], a[1], crc8(&a)]
+}
+
 pub fn is_extended(f: &[u8]) -> bool {
     f.len() > 2 && f[2] & 0x10 != 0
 }
@@ -223,6 +229,13 @@ mod tests {
         0x6c, 0x04, 0x00, 0x20, 0x02, 0x00, 0x00, 0x00, 0x32, 0x04, 0x00, 0x17, 0x03, 0x00, 0x00, 0x00, 0x18, 0x00,
         0x00, 0x18, 0xb2, 0x28,
     ];
+
+    #[test]
+    fn register_read_frame() {
+        // get(0xC0, 0x84) — battery temperature, as seen in the USB captures.
+        assert_eq!(register_read(0xC0, 0x84), [0x00, 0xC0, 0x00, 0x21, 0xE7]);
+        assert!(is_valid(&register_read(0xC9, 0x85)));
+    }
 
     #[test]
     fn checksums() {
