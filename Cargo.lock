@@ -1246,6 +1246,7 @@ name = "iqos_cli"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "btleplug",
  "chrono",
  "clap",

@@ -101,6 +101,22 @@ fn limit_notification(s: &Store, before: usize, after: usize) {
     }
 }
 
+/// Warns about a low case or holder battery, at most every 6 hours.
+fn low_battery_notification(s: &Store, battery: Option<u8>) {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    if !s_bool(s, "notifyBattery", true) {
+        return;
+    }
+    let threshold = s.setting("batteryThreshold").and_then(serde_json::Value::as_u64).unwrap_or(20) as u8;
+    let Some(level) = battery.filter(|b| *b <= threshold) else { return };
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    notify("IQOS battery low", &format!("{level}% left. Put the case on charge."));
+}
+
 fn s_bool(s: &Store, key: &str, default: bool) -> bool {
     s.setting(key).and_then(serde_json::Value::as_bool).unwrap_or(default)
 }
@@ -289,12 +305,16 @@ impl App {
                 let res = s.apply(&r);
                 s.save()?;
                 let at = Local::now().format("%H:%M");
-                Ok(match res {
+                low_battery_notification(&s, r.battery);
+                let batt = r.battery.map(|b| format!(" · battery {b}%")).unwrap_or_default();
+                let msg = match res {
                     SyncResult::HolderMissing => format!("holder not in the case ({at})"),
                     SyncResult::Baseline(_) => format!("counter remembered ({at})"),
+                    SyncResult::NewHolder(_) => format!("new holder detected ({at})"),
                     SyncResult::Counted { new, .. } if new.is_empty() => format!("synced {at}"),
                     SyncResult::Counted { new, .. } => format!("+{} stick(s) at {at}", new.len()),
-                })
+                };
+                Ok(msg + &batt)
             })()
             .map_err(|e| format!("{e:#}"));
             busy.store(false, Ordering::SeqCst);

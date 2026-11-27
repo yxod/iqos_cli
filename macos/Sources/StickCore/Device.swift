@@ -14,9 +14,17 @@ public final class IQOSDevice: NSObject, ObservableObject {
     public enum Link: String, Codable { case ble = "Bluetooth", usb = "USB" }
 
     public struct Reading: Codable, Equatable {
-        public init(battery: Int? = nil, puffCount: Int? = nil, counters: [String: Int] = [:], link: Link = .ble, date: Date) {
+        public init(battery: Int? = nil, puffCount: Int? = nil, counters: [String: Int] = [:], link: Link = .ble, date: Date,
+                    holderSerial: String? = nil, caseSerial: String? = nil, holderBattery: Int? = nil, caseBattery: Int? = nil) {
             self.battery = battery; self.puffCount = puffCount; self.counters = counters; self.link = link; self.date = date
+            self.holderSerial = holderSerial; self.caseSerial = caseSerial
+            self.holderBattery = holderBattery; self.caseBattery = caseBattery
         }
+        /// Holder serial: the stick counter is kept per holder.
+        public var holderSerial: String?
+        public var caseSerial: String?
+        public var holderBattery: Int?
+        public var caseBattery: Int?
         public var battery: Int?
         /// Счётчик с тегом 0x8E (у ILUMA i; смысл не подтверждён). Для других моделей см. counters.
         public var puffCount: Int?
@@ -142,7 +150,7 @@ public final class IQOSDevice: NSObject, ObservableObject {
         phase = .reading
         if link == .ble, let b = batteryChar { peripheral?.readValue(for: b) }
         // Опрашиваем оба адреса: 0xC0 (похоже, зарядка) и 0xC9 (похоже, держатель — отвечает, только если он на связи).
-        queue = [SCP.telemetryCommand, SCP.telemetryCommandAlt]
+        queue = [SCP.telemetryCommand, SCP.telemetryCommandAlt, SCP.holderSerial, SCP.caseSerial]
         sendNext()
     }
 
@@ -179,12 +187,19 @@ public final class IQOSDevice: NSObject, ObservableObject {
             let addr = String(format: "%02X", cmd[1])
             for (tag, v) in c { pending.counters["\(addr)-" + String(format: "%02X", tag)] = v }
             if let p = c[0x8E] { pending.puffCount = p }
+        } else if let p = SCP.registerPayload(f) {
+            switch cmd {
+            case SCP.holderSerial: pending.holderSerial = SCP.payloadASCII(p)
+            case SCP.caseSerial: pending.caseSerial = SCP.payloadASCII(p)
+            default: break
+            }
         }
         sendNext()
     }
 
     private func complete() {
         pending.date = Date()
+        if link == .ble { pending.caseBattery = pending.battery } // the Bluetooth battery characteristic is the case
         let r = pending
         let ok = !r.counters.isEmpty || r.battery != nil
         log("Done (\(r.link.rawValue)): battery \(r.battery.map(String.init) ?? "—"), counters \(r.counters.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")

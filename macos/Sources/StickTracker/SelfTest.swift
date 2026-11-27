@@ -75,6 +75,24 @@ enum SelfTest {
             check(store.events.count == 3, "после возвращения держателя стик засчитан")
         }
 
+        // Several holders: each one has its own counter baseline.
+        MainActor.assumeIsolated {
+            let store = StickStore(demo: true)
+            store.resetAll()
+            let t0 = Date().addingTimeInterval(-7200)
+            func r(_ v: Int, _ serial: String?, _ m: Double) -> IQOSDevice.Reading {
+                IQOSDevice.Reading(counters: ["C9-8E": v], link: .usb, date: t0.addingTimeInterval(m * 60), holderSerial: serial)
+            }
+            store.applyDevice(r(100, nil, 0))
+            store.applyDevice(r(101, "A", 10))
+            check(store.events.count == 1, "legacy baseline adopted by holder A")
+            store.applyDevice(r(5000, "B", 20))
+            check(store.events.count == 1, "new holder B is only remembered")
+            store.applyDevice(r(103, "A", 30))
+            store.applyDevice(r(5001, "B", 40))
+            check(store.events.count == 4, "per-holder counting: \(store.events.count)")
+        }
+
         // История: удаление, возврат, перенос, интервалы, календарь.
         MainActor.assumeIsolated {
             let store = StickStore(demo: true)

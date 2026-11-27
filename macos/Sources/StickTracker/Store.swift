@@ -41,6 +41,13 @@ struct TrackerSettings: Codable, Equatable {
     }
 }
 
+/// Last known counter of one holder (keyed by its serial number). Same format as `iqos_cli`.
+struct HolderState: Codable, Equatable {
+    var tag: String
+    var total: Int
+    var date: Date
+}
+
 private struct StoredData: Codable {
     var events: [Date] = []
     var settings = TrackerSettings()
@@ -51,6 +58,7 @@ private struct StoredData: Codable {
     var lastCounters: [String: Int] = [:]
     var lastCounterDate: Date?
     var achievements: [String: Date] = [:]
+    var holders: [String: HolderState] = [:]
 
     init(events: [Date], settings: TrackerSettings, lastPuffTotal: Int?, lastCounterTag: String?, pendingPuffs: Int, autoEvents: [Date]) {
         self.events = events; self.settings = settings
@@ -68,6 +76,7 @@ private struct StoredData: Codable {
         lastCounters = try c.decodeIfPresent([String: Int].self, forKey: .lastCounters) ?? [:]
         lastCounterDate = try c.decodeIfPresent(Date.self, forKey: .lastCounterDate)
         achievements = try c.decodeIfPresent([String: Date].self, forKey: .achievements) ?? [:]
+        holders = try c.decodeIfPresent([String: HolderState].self, forKey: .holders) ?? [:]
     }
 }
 
@@ -99,6 +108,8 @@ final class StickStore: ObservableObject {
     private var lastCounters: [String: Int] = [:]
     /// Когда выбранный счётчик был прочитан в прошлый раз — между этим моментом и текущим чтением и были выкурены новые стики.
     private var lastCounterDate: Date?
+    /// Counter baseline per holder serial: switching holders doesn't produce phantom sticks.
+    private var holders: [String: HolderState] = [:]
     /// Отметки, добавленные автоматически по данным устройства.
     @Published private(set) var autoEvents: [Date] = []
 
@@ -143,7 +154,7 @@ final class StickStore: ObservableObject {
                 let before = self.todayCount
                 self.applyDevice(r)
                 self.notifyLimitIfCrossed(from: before)
-                self.notifyBatteryIfLow(r.battery)
+                self.notifyBatteryIfLow(case: r.caseBattery ?? r.battery, holder: nil)
             }
         }
         if settings.notifyLimit || settings.notifyBattery { Notifier.requestAccess() }
@@ -332,6 +343,7 @@ final class StickStore: ObservableObject {
         var stored = StoredData(events: events, settings: settings, lastPuffTotal: lastPuffTotal, lastCounterTag: lastCounterTag, pendingPuffs: pendingPuffs, autoEvents: autoEvents)
         stored.lastCounters = lastCounters
         stored.lastCounterDate = lastCounterDate
+        stored.holders = holders
         stored.achievements = unlocked
         if !isDemo, let data = try? enc.encode(stored) { try? data.write(to: fileURL, options: .atomic) }
     }
@@ -355,12 +367,15 @@ final class StickStore: ObservableObject {
         }
     }
 
-    private func notifyBatteryIfLow(_ battery: Int?) {
-        guard !isDemo, settings.notifyBattery, let b = battery, b <= settings.batteryThreshold else { return }
+    private func notifyBatteryIfLow(case caseLevel: Int?, holder: Int?) {
+        guard !isDemo, settings.notifyBattery else { return }
+        let low = [("Case", caseLevel), ("Holder", holder)].compactMap { name, v in
+            v.flatMap { $0 <= settings.batteryThreshold ? "\(name) \($0)%" : nil }
+        }
+        guard !low.isEmpty else { return }
         if let last = lastBatteryWarning, Date().timeIntervalSince(last) < 6 * 3600 { return }
         lastBatteryWarning = Date()
-        Notifier.post(id: "battery", title: "IQOS battery low",
-                      body: "\(b)% left. Put the case on charge.")
+        Notifier.post(id: "battery", title: "IQOS battery low", body: low.joined(separator: ", ") + ". Put it on charge.")
     }
 
     func resetAll() {
@@ -386,39 +401,37 @@ final class StickStore: ObservableObject {
         let previous = lastCounters
         lastCounters.merge(r.counters) { _, new in new }
         let tag = activeCounterTag(in: r)
-        guard let total = r.counters[tag] else { save(); return }
-        let previousDate = lastCounterDate
-        lastCounterDate = r.date
+        guard let total = r.counters[tag] else { save(); return } // holder not in the case
         defer { save() }
-        if tag != lastCounterTag {
-            // Сменили счётчик: отсчёт от его значения при прошлом чтении (если было), иначе — с нуля.
-            lastCounterTag = tag
-            lastPuffTotal = previous[tag]
-            pendingPuffs = 0
+
+        // Each holder has its own lifetime counter, so the baseline is kept per holder serial.
+        var baseTotal: Int?, baseDate: Date?, newHolder = false
+        if let serial = r.holderSerial {
+            if let h = holders[serial] {
+                if h.tag == tag { baseTotal = h.total; baseDate = h.date }
+            } else if holders.isEmpty && lastCounterTag == tag {
+                // First reading with a serial: the existing single-counter state belongs to this holder.
+                baseTotal = lastPuffTotal; baseDate = lastCounterDate
+            } else {
+                newHolder = true
+            }
+            holders[serial] = HolderState(tag: tag, total: total, date: r.date)
+        } else if lastCounterTag == tag {
+            baseTotal = lastPuffTotal; baseDate = lastCounterDate
+        } else {
+            // The counter changed (manual choice): start from its value at the previous reading, if known.
+            baseTotal = previous[tag]; baseDate = lastCounterDate
         }
-        guard settings.autoCount else { lastPuffTotal = total; pendingPuffs = 0; return }
-        guard let last = lastPuffTotal, total >= last else {
-            // Первое чтение или счётчик сбросился — просто запоминаем точку отсчёта.
-            lastPuffTotal = total
-            pendingPuffs = 0
-            return
-        }
-        let delta = total - last
+        lastCounterTag = tag
         lastPuffTotal = total
-        let per = max(1, settings.unitsPerStick)
-        pendingPuffs += delta
-        var newSticks = pendingPuffs / per
-        pendingPuffs %= per
-        // Новых затяжек нет — сессия закончилась; недокуренный стик (от половины) тоже считаем.
-        if delta == 0, pendingPuffs * 2 >= per {
-            newSticks += 1
-            pendingPuffs = 0
-        } else if delta == 0 {
-            pendingPuffs = 0
-        }
+        lastCounterDate = r.date
+        pendingPuffs = 0
+
+        guard settings.autoCount, !newHolder, let last = baseTotal, total >= last else { return }
+        let newSticks = (total - last) / max(1, settings.unitsPerStick)
         guard newSticks > 0 else { return }
-        // Устройство не говорит, когда именно курили, — только «между прошлым и этим чтением».
-        for d in stamps(count: newSticks, from: previousDate, to: r.date) {
+        // The device doesn't say when the sticks were smoked, only that it happened between two readings.
+        for d in stamps(count: newSticks, from: baseDate, to: r.date) {
             events.append(d)
             autoEvents.append(d)
         }
@@ -566,6 +579,7 @@ final class StickStore: ObservableObject {
             lastCounterTag = stored.lastCounterTag
             lastCounters = stored.lastCounters
             lastCounterDate = stored.lastCounterDate
+            holders = stored.holders
             pendingPuffs = stored.pendingPuffs
             autoEvents = stored.autoEvents
             unlocked = stored.achievements
@@ -579,6 +593,7 @@ final class StickStore: ObservableObject {
         var stored = StoredData(events: events, settings: settings, lastPuffTotal: lastPuffTotal, lastCounterTag: lastCounterTag, pendingPuffs: pendingPuffs, autoEvents: autoEvents)
         stored.lastCounters = lastCounters
         stored.lastCounterDate = lastCounterDate
+        stored.holders = holders
         stored.achievements = unlocked
         if let data = try? enc.encode(stored) {
             try? data.write(to: fileURL, options: .atomic)

@@ -33,6 +33,9 @@ struct Cli {
     /// Bluetooth scan timeout, seconds
     #[arg(long, global = true, default_value_t = 20)]
     timeout: u64,
+    /// Link to the device: auto (USB when the case is plugged in, else Bluetooth), usb or ble
+    #[arg(long, global = true, value_enum)]
+    via: Option<Transport>,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -60,21 +63,13 @@ enum Cmd {
     /// All sticks as CSV (or JSON with --json)
     Export,
     /// Read the stick counter, telemetry counters and battery (USB or Bluetooth)
-    Device {
-        #[arg(long, value_enum, default_value_t = Transport::Auto)]
-        via: Transport,
-    },
+    Device,
     /// Read the device and record sticks smoked since the previous sync
-    Sync {
-        #[arg(long, value_enum, default_value_t = Transport::Auto)]
-        via: Transport,
-    },
+    Sync,
     /// Keep syncing every N minutes (Ctrl+C to stop)
     Watch {
         #[arg(long, default_value_t = 2)]
         every: u64,
-        #[arg(long, value_enum, default_value_t = Transport::Usb)]
-        via: Transport,
     },
     /// Model, serial number, firmware, product numbers, battery voltage (Bluetooth)
     Info,
@@ -163,16 +158,19 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Export => export(&Store::load(&path)?, cli.json),
-        Cmd::Device { via } => {
+        Cmd::Device => {
+            let via = cli.via.unwrap_or(Transport::Auto);
             let r = device::read(via, StdDuration::from_secs(cli.timeout), cli.verbose)?;
             print_reading(&r, cli.json);
             Ok(())
         }
-        Cmd::Sync { via } => {
+        Cmd::Sync => {
+            let via = cli.via.unwrap_or(Transport::Auto);
             refuse_if_app(app)?;
             sync_once(&path, via, cli.timeout, cli.verbose, cli.json)
         }
-        Cmd::Watch { every, via } => {
+        Cmd::Watch { every } => {
+            let via = cli.via.unwrap_or(Transport::Usb);
             let timeout = cli.timeout;
             refuse_if_app(app)?;
             let every = every.max(1);
@@ -264,7 +262,7 @@ fn run(cli: Cli) -> Result<()> {
                 _ => unreachable!(),
             };
             let model = cli.model.as_deref().map(control::parse_model).transpose()?;
-            control::run(action, model, StdDuration::from_secs(cli.timeout), cli.verbose, cli.json)
+            control::run(action, model, cli.via.unwrap_or(Transport::Auto), StdDuration::from_secs(cli.timeout), cli.verbose, cli.json)
         }
     }
 }
@@ -296,6 +294,13 @@ fn sync_once(path: &std::path::Path, via: Transport, timeout: u64, verbose: bool
                 print_json(&json!({"status": "baseline", "counter": c, "today": today}));
             } else {
                 println!("{} counter {} remembered as the starting point; new sticks will be counted from now on", time.dimmed(), c.to_string().bold());
+            }
+        }
+        SyncResult::NewHolder(c) => {
+            if as_json {
+                print_json(&json!({"status": "new-holder", "counter": c, "today": today}));
+            } else {
+                println!("{} new holder (counter {}) — counting starts from now", time.dimmed(), c.to_string().bold());
             }
         }
         SyncResult::Counted { counter, new } => {
@@ -508,6 +513,10 @@ fn print_reading(r: &device::Reading, as_json: bool) {
         if let Some(b) = r.battery {
             o["battery"] = json!(b);
         }
+        let x = &r.extras;
+        o["holderSerial"] = json!(x.holder_serial);
+        o["caseSerial"] = json!(x.case_serial);
+
         print_json(&o);
         return;
     }
@@ -516,8 +525,13 @@ fn print_reading(r: &device::Reading, as_json: bool) {
         Some((k, v)) => println!("Stick counter  {}  {}", v.to_string().bold(), format!("({k}, lifetime sticks on this holder)").dimmed()),
         None => println!("{}", "Holder is not in the case — the stick counter lives in the holder. Dock it and retry.".yellow()),
     }
+    let x = &r.extras;
+    let tail = |s: &Option<String>| s.as_deref().map(|v| format!("…{}", &v[v.len().saturating_sub(4)..]));
     if let Some(b) = r.battery {
         println!("Battery        {b}%");
+    }
+    if let Some(h) = tail(&x.holder_serial) {
+        println!("{}", format!("Holder         {h}  (counts are kept per holder)").dimmed());
     }
     let all: Vec<String> = r.counters.iter().map(|(k, v)| format!("{k}={v}")).collect();
     println!("{}", format!("Counters       {}", all.join(" ")).dimmed());

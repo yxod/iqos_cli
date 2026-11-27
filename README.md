@@ -53,8 +53,8 @@ From the log you get today's count against a daily limit, time since the last st
 > indications. Sticks you log by hand keep their exact time. See [How Stick Counting Works](#-how-stick-counting-works).
 
 - **`iqos_cli`** — a one-binary command-line tool for macOS, Linux and Windows. It reads the device, keeps the log
-  (`sync`/`watch`), prints statistics and **controls the device**: brightness, vibration, FlexPuff, FlexBattery,
-  Smart Gesture, AutoStart, lock/unlock and Find My IQOS. Use `--json` for scripts and status bars.
+  (`sync`/`watch`), prints statistics and **controls the device — over USB or Bluetooth**: brightness, vibration,
+  FlexPuff, FlexBattery, Smart Gesture, AutoStart, lock/unlock and Find My IQOS. Use `--json` for scripts and status bars.
 - **StickTracker.app** — a native macOS menu-bar app. It polls the device in the background and has a desktop widget,
   notifications, a history calendar and achievements.
 - **StickTracker for Windows** — a system-tray app. The icon shows today's count, colored by your limit, and the menu
@@ -83,7 +83,8 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 ## ✨ Features
 
 **iqos_cli**
-- **Device reading** — the stick counter, every telemetry counter and the battery level, over **USB HID** or **Bluetooth LE**
+- **Device reading** — the stick counter, the holder's serial number and every telemetry counter over **USB HID** or
+  **Bluetooth LE**, plus the battery level over Bluetooth
 - **Automatic counting** — `sync` turns counter growth into sticks; `watch` keeps syncing on a schedule
 - **Estimated timestamps** — the device doesn't record when a stick was smoked, so times are guessed. Sticks found
   after a long gap (overnight, a day without the cable) are spread over your usual hours instead of piling up at the
@@ -112,16 +113,18 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 | Read counters over Bluetooth | ✅ | ⚠️ | ⚠️ | ❌ |
 | Stick counter (`C9-8E`) | ✅ | ⚠️ | ⚠️¹ | ❌ |
 | Battery level (Bluetooth) | ✅ | ⚠️ | ⚠️ | ❌ |
-| Info, diagnosis | 🅸 | 🅸 | 🅸 | ❌ |
-| Brightness, vibration, lock/unlock, Find My IQOS | 🅸 | 🅸 | 🅸 | ❌ |
+| Separate counts per holder (serial number) | ✅ | ⚠️ | ⚠️ | ❌ |
+| Info, diagnosis | ✅ USB · 🅸 | 🅸 | 🅸 | ❌ |
+| Brightness, vibration, lock/unlock, Find My IQOS | ✅ USB² · 🅸 | 🅸 | 🅸 | ❌ |
 | Smart Gesture | 🅸 | 🅸 | ILUMA, ILUMA PRIME 🅸 | ❌ |
-| AutoStart | 🅸 | 🅸 | — | ❌ |
-| FlexPuff, FlexBattery | 🅸 | ILUMA i only 🅸 | — | ❌ |
+| AutoStart | ✅ USB² · 🅸 | 🅸 | — | ❌ |
+| FlexPuff, FlexBattery | ✅ USB² · 🅸 | ILUMA i only 🅸 | — | ❌ |
 
 ✅ verified on a real device · 🅸 provided by the [`iqos`](https://github.com/V-VX/iqos) crate, which declares support for these models ·
 ⚠️ same protocol family, expected to work but not yet confirmed — reports welcome · ❌ different protocol · — not available on that model
 
 ¹ If your model reports the stick counter under another tag, pick it with the `counterTag` setting (the menu-bar app has a picker).
+² Reading the setting verified over USB. Writing verified for brightness; the other writes use the same path.
 
 ## 💻 Platform Support
 
@@ -130,7 +133,8 @@ powers [hauntedfail/iqos_cli](https://github.com/hauntedfail/iqos_cli).
 | Statistics, history, add/undo, export | ✅ | ✅ | ✅ |
 | `device` / `sync` over USB | ✅ tested | ⚠️ built by CI | ⚠️ built by CI |
 | `device` / `sync` over Bluetooth | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
-| Device control (Bluetooth) | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
+| Device control over USB | ✅ tested | ⚠️ built by CI | ⚠️ built by CI |
+| Device control over Bluetooth | ⚠️² | ⚠️ (BlueZ) | ⚠️ |
 | Menu-bar / tray app | ✅ | — | ⚠️ built by CI |
 | Desktop widget | ✅ | — | — |
 
@@ -246,11 +250,15 @@ On macOS you can skip steps 3–4 and run [StickTracker.app](#-macos-app), which
 
 | Command | Description |
 |---|---|
-| `iqos_cli device [--via auto\|usb\|ble]` | Read the stick counter, all counters and battery |
-| `iqos_cli sync [--via …]` | Read the device and record new sticks |
-| `iqos_cli watch [--every MIN] [--via …]` | Sync every N minutes (default: 2, USB) |
+| `iqos_cli device` | Read the stick counter, holder ID and all counters (battery over Bluetooth) |
+| `iqos_cli sync` | Read the device and record new sticks |
+| `iqos_cli watch [--every MIN]` | Sync every N minutes (default: 2, over USB) |
 
-### Device Control (Bluetooth)
+### Device Control (USB or Bluetooth)
+
+Control commands use the cable when the charger case is plugged in, and Bluetooth otherwise (force with `--via usb` /
+`--via ble`). Over USB there's no Bluetooth pairing or scanning. The [`iqos`](https://github.com/V-VX/iqos) crate has no USB
+backend, so `iqos_cli` provides one. The battery level is only available over Bluetooth.
 
 | Command | Description | Compatibility |
 |---|---|---|
@@ -285,6 +293,7 @@ On macOS you can skip steps 3–4 and run [StickTracker.app](#-macos-app), which
 | `--json` | Machine-readable output for every command |
 | `--data <path>` / `IQOS_CLI_DATA` | Use another data file |
 | `-v`, `--verbose` | Print raw device frames to stderr |
+| `--via <auto\|usb\|ble>` | Link to the device. Default: USB when the case is plugged in, otherwise Bluetooth (`watch` defaults to USB) |
 | `--model <model>` | Set the model when it can't be detected: `iluma`, `iluma-prime`, `iluma-one`, `iluma-i`, `iluma-i-prime`, `iluma-i-one` |
 | `--timeout <S>` | Bluetooth scan timeout (default 20 s) |
 | `-h`, `--help` / `-V`, `--version` | Help / version |
@@ -422,6 +431,9 @@ Data: `%APPDATA%\iqos_cli\data.json`, shared with `iqos_cli`. Build from source 
 - The holder's telemetry counter `0x8E` (address `0xC9`) grows by exactly **1 per heated stick**. Tested on ILUMA i PRIME:
   it doesn't move when the device wakes up or the holder is taken out. Other counters (`C0-1E`, `C9-20`, `C0-17`) also
   grow on wake-ups, so they are not used.
+- **Each holder is counted separately.** The counter lives in the holder, and every reading also reads the holder's
+  serial number, so switching between holders (a spare, or a replacement) never creates phantom sticks. A holder
+  seen for the first time is remembered as a starting point.
 - The holder answers **only while it sits in the charger case**. Readings without it are skipped and nothing is lost:
   the next reading with the holder catches up.
 - **Times are estimates, not measurements.** The device does not say *when* a stick was smoked, only that the counter

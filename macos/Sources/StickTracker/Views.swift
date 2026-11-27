@@ -416,9 +416,11 @@ struct DeviceCard: View {
                     HStack(spacing: 4) {
                         Chip(text: r.link == .usb ? "USB" : "BT", symbol: r.link == .usb ? "cable.connector" : "dot.radiowaves.right")
                             .help(r.link == .usb ? "Read over the cable" : "Read over Bluetooth")
-                        if let b = r.battery {
+                        if let b = r.caseBattery ?? r.battery {
                             Chip(text: "\(b)%", symbol: batterySymbol(b))
+                                .help("Charger case battery")
                         }
+
                         Text(ago(r.date))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)

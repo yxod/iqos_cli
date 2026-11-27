@@ -178,22 +178,51 @@ impl Store {
             return SyncResult::HolderMissing;
         };
         let total = r.counters[&tag] as i64;
-        let previous_date = self
+        let legacy_date = self
             .root
             .get("lastCounterDate")
             .and_then(Value::as_str)
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
             .map(|d| d.with_timezone(&Utc));
-        self.root.insert("lastCounterDate".into(), stamp(&r.date));
+        let legacy_tag = self.root.get("lastCounterTag").and_then(Value::as_str).map(str::to_string);
+        let legacy_total = self.root.get("lastPuffTotal").and_then(Value::as_i64);
 
-        let mut last_total = self.root.get("lastPuffTotal").and_then(Value::as_i64);
-        if self.root.get("lastCounterTag").and_then(Value::as_str) != Some(tag.as_str()) {
-            self.root.insert("lastCounterTag".into(), json!(tag));
-            last_total = previous.get(&tag).map(|v| *v as i64);
+        // Each holder keeps its own lifetime counter, so the baseline is tracked per holder serial.
+        let mut holders = self.root.get("holders").and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut new_holder = false;
+        let (last_total, previous_date) = match r.extras.holder_serial.as_deref() {
+            Some(serial) => match holders.get(serial) {
+                Some(h) if h.get("tag").and_then(Value::as_str) == Some(tag.as_str()) => (
+                    h.get("total").and_then(Value::as_i64),
+                    h.get("date")
+                        .and_then(Value::as_str)
+                        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                        .map(|d| d.with_timezone(&Utc)),
+                ),
+                Some(_) => (None, None),
+                // First reading with a serial: the existing single-counter state belongs to this holder.
+                None if holders.is_empty() && legacy_tag.as_deref() == Some(tag.as_str()) => (legacy_total, legacy_date),
+                None => {
+                    new_holder = true;
+                    (None, None)
+                }
+            },
+            None if legacy_tag.as_deref() == Some(tag.as_str()) => (legacy_total, legacy_date),
+            // The counter changed (manual choice): start from its value at the previous reading, if known.
+            None => (previous.get(&tag).map(|v| *v as i64), legacy_date),
+        };
+        if let Some(serial) = &r.extras.holder_serial {
+            holders.insert(serial.clone(), json!({"tag": tag, "total": total, "date": stamp(&r.date)}));
+            self.root.insert("holders".into(), Value::Object(holders));
         }
+        self.root.insert("lastCounterDate".into(), stamp(&r.date));
+        self.root.insert("lastCounterTag".into(), json!(tag));
         self.root.insert("lastPuffTotal".into(), json!(total));
         self.root.insert("pendingPuffs".into(), json!(0));
 
+        if new_holder {
+            return SyncResult::NewHolder(total as u32);
+        }
         let Some(last) = last_total.filter(|l| total >= *l) else {
             return SyncResult::Baseline(total as u32);
         };
@@ -263,6 +292,8 @@ pub enum SyncResult {
     HolderMissing,
     /// First reading of this counter — remembered as the starting point.
     Baseline(u32),
+    /// A holder seen for the first time — its counter is remembered as the starting point.
+    NewHolder(u32),
     Counted { counter: u32, new: Vec<DateTime<Utc>> },
 }
 
@@ -297,7 +328,7 @@ mod tests {
         if let Some(v) = v {
             c.insert("C9-8E".into(), v);
         }
-        Reading { name: "test".into(), link: Link::Usb, battery: None, counters: c, date: at }
+        Reading { name: "test".into(), link: Link::Usb, battery: None, counters: c, extras: Default::default(), date: at }
     }
 
     #[test]
@@ -318,6 +349,35 @@ mod tests {
         let last = *s.events.last().unwrap();
         assert_eq!(s.undo(), Some(last));
         assert_eq!(s.events.len(), 2);
+    }
+
+    #[test]
+    fn counts_each_holder_separately() {
+        let mut s = Store::load(&temp()).unwrap();
+        let t0 = DateTime::from_timestamp(Utc::now().timestamp() - 7200, 0).unwrap();
+        let with = |v: u32, serial: &str, t: DateTime<Utc>| {
+            let mut r = reading(Some(v), t);
+            r.extras.holder_serial = Some(serial.to_string());
+            r
+        };
+        // Legacy single-counter state is adopted by the first holder that reports a serial.
+        assert!(matches!(s.apply(&reading(Some(100), t0)), SyncResult::Baseline(100)));
+        assert!(matches!(s.apply(&with(101, "A", t0 + Duration::minutes(10))), SyncResult::Counted { .. }));
+        assert_eq!(s.events.len(), 1);
+        // A second holder with a very different counter is only remembered, not counted.
+        assert!(matches!(s.apply(&with(5000, "B", t0 + Duration::minutes(20))), SyncResult::NewHolder(5000)));
+        assert_eq!(s.events.len(), 1);
+        // Back to holder A: +2 since its own last reading.
+        match s.apply(&with(103, "A", t0 + Duration::minutes(30))) {
+            SyncResult::Counted { new, .. } => assert_eq!(new.len(), 2),
+            _ => panic!("expected sticks"),
+        }
+        // Holder B: +1.
+        match s.apply(&with(5001, "B", t0 + Duration::minutes(40))) {
+            SyncResult::Counted { new, .. } => assert_eq!(new.len(), 1),
+            _ => panic!("expected a stick"),
+        }
+        assert_eq!(s.events.len(), 4);
     }
 
     #[test]

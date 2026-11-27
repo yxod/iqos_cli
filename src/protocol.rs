@@ -14,8 +14,51 @@ pub const TELEMETRY_HOLDER: [u8; 8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75,
 
 /// Classic register read `get(net, reg)`: `[00, net, reg & 3, reg >> 2, crc8]`.
 pub fn register_read(net: u8, reg: u16) -> [u8; 5] {
+    register_read_const(net, reg)
+}
+
+/// Holder serial number (ASCII). Read-only.
+pub const HOLDER_SERIAL: [u8; 5] = register_read_const(0xC9, 0x0C);
+/// Charger case serial number (ASCII). Read-only.
+pub const CASE_SERIAL: [u8; 5] = register_read_const(0xC0, 0x0C);
+// Battery over USB: not known yet. C0:8E and C9:90 look like percentages but are the case and holder LED brightness
+// (the iqos crate's brightness command writes them), so over USB there is no battery reading; Bluetooth has it.
+
+const fn register_read_const(net: u8, reg: u16) -> [u8; 5] {
     let a = [(reg & 3) as u8, (reg >> 2) as u8];
-    [0x00, net, a[0], a[1], crc8(&a)]
+    // crc8 over the two address bytes, computed at compile time.
+    let mut crc: u8 = 0;
+    let mut i = 0;
+    while i < 2 {
+        crc ^= a[i];
+        let mut b = 0;
+        while b < 8 {
+            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+            b += 1;
+        }
+        i += 1;
+    }
+    [0x00, net, a[0], a[1], crc]
+}
+
+/// Payload of a successful classic register answer (between the header and the CRC).
+pub fn register_payload(f: &[u8]) -> Option<&[u8]> {
+    if f.len() < 5 || is_extended(f) || is_device_error(f) || f[2] & 0x80 == 0 || !is_valid(f) {
+        return None;
+    }
+    Some(&f[4..f.len() - 1])
+}
+
+/// ASCII text from a register payload (stops at the first NUL, keeps printable characters).
+pub fn payload_ascii(p: &[u8]) -> Option<String> {
+    let s: String = p.iter().take_while(|&&b| b != 0).filter(|b| b.is_ascii_graphic()).map(|&b| b as char).collect();
+    (!s.is_empty()).then_some(s)
+}
+
+/// A percentage from a register payload (u16 LE, 0–100).
+pub fn payload_percent(p: &[u8]) -> Option<u8> {
+    let v = u16::from_le_bytes([*p.first()?, *p.get(1)?]);
+    (v <= 100).then_some(v as u8)
 }
 
 pub fn is_extended(f: &[u8]) -> bool {
@@ -235,6 +278,23 @@ mod tests {
         // get(0xC0, 0x84) — battery temperature, as seen in the USB captures.
         assert_eq!(register_read(0xC0, 0x84), [0x00, 0xC0, 0x00, 0x21, 0xE7]);
         assert!(is_valid(&register_read(0xC9, 0x85)));
+    }
+
+    #[test]
+    fn register_answers() {
+        // A percentage-like value, a serial-like ASCII payload, and an error frame.
+        let batt = [0x00, 0x08, 0x87, 0x24, 0x64, 0x00, 0x00, 0x00];
+        let mut batt = batt.to_vec();
+        batt.push(crc8(&batt[2..]));
+        assert_eq!(register_payload(&batt).and_then(payload_percent), Some(100));
+        let mut text = vec![0x00, 0x08, 0x8B, 0x03];
+        text.extend_from_slice(b"ABC123XYZ00000");
+        text.push(crc8(&text[2..]));
+        assert_eq!(register_payload(&text).and_then(payload_ascii).as_deref(), Some("ABC123XYZ00000"));
+        let err = [0x00, 0xC0, 0xA4, 0x24, 0x02, 0x00, 0x00, 0x00, 0xB4];
+        assert!(register_payload(&err).is_none());
+        // 0xC0:0x8E is the brightness register (same frame as the iqos crate's brightness read), not a battery.
+        assert_eq!(register_read(0xC0, 0x8E), [0x00, 0xC0, 0x02, 0x23, 0xC3]);
     }
 
     #[test]

@@ -10,6 +10,32 @@ public enum SCP {
     public static let telemetryCommand: [UInt8] = [0x00, 0xC0, 0x10, 0x02, 0x01, 0x01, 0x75, 0xD6]
     public static let telemetryCommandAlt: [UInt8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0xD6]
 
+    /// Classic register read `get(net, reg)`: `[00, net, reg & 3, reg >> 2, crc8]`. Read-only.
+    public static func registerRead(_ net: UInt8, _ reg: UInt16) -> [UInt8] {
+        let a: [UInt8] = [UInt8(reg & 3), UInt8(reg >> 2)]
+        return [0x00, net, a[0], a[1], crc8(a[...])]
+    }
+    /// Holder and case serial numbers (ASCII). Battery isn't readable over USB: C0:8E and C9:90 are LED brightness.
+    public static let holderSerial = registerRead(0xC9, 0x0C)
+    public static let caseSerial = registerRead(0xC0, 0x0C)
+
+    /// Payload of a successful classic register answer (between the header and the CRC).
+    public static func registerPayload(_ f: [UInt8]) -> [UInt8]? {
+        guard f.count >= 5, !isExtended(f), !isDeviceError(f), f[2] & 0x80 != 0, isValid(f) else { return nil }
+        return Array(f[4..<(f.count - 1)])
+    }
+
+    public static func payloadASCII(_ p: [UInt8]) -> String? {
+        let s = String(p.prefix { $0 != 0 }.filter { $0 > 0x20 && $0 < 0x7F }.map { Character(UnicodeScalar($0)) })
+        return s.isEmpty ? nil : s
+    }
+
+    public static func payloadPercent(_ p: [UInt8]) -> Int? {
+        guard p.count >= 2 else { return nil }
+        let v = Int(p[0]) | Int(p[1]) << 8
+        return v <= 100 ? v : nil
+    }
+
     public static func isExtended(_ f: [UInt8]) -> Bool { f.count > 2 && f[2] & 0x10 != 0 }
 
     public static func crc8(_ bytes: ArraySlice<UInt8>) -> UInt8 {

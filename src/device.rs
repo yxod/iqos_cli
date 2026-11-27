@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 
-use crate::protocol::{self, usb, BleAssembler, TELEMETRY_CASE, TELEMETRY_HOLDER};
+use crate::protocol::{
+    self, usb, BleAssembler, CASE_SERIAL, HOLDER_SERIAL, TELEMETRY_CASE, TELEMETRY_HOLDER,
+};
 
 /// Per-command answer timeout.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -26,13 +28,24 @@ impl Link {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct DeviceExtras {
+    /// Holder serial number — identifies which holder the stick counter belongs to.
+    pub holder_serial: Option<String>,
+    pub case_serial: Option<String>,
+    /// Case battery (Bluetooth battery characteristic; not readable over USB).
+    pub case_battery: Option<u8>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Reading {
     pub name: String,
     pub link: Link,
+    /// Battery level from the Bluetooth battery characteristic, or the case battery over USB.
     pub battery: Option<u8>,
     /// "address-tag" in hex (e.g. `C9-8E`) → value.
     pub counters: BTreeMap<String, u32>,
+    pub extras: DeviceExtras,
     pub date: DateTime<Utc>,
 }
 
@@ -46,23 +59,26 @@ impl Reading {
     }
 }
 
-/// Turns telemetry answers into "address-tag" counters.
-fn record(cmd: &[u8], frame: &[u8], counters: &mut BTreeMap<String, u32>, verbose: bool) -> bool {
-    if verbose {
-        eprintln!("← {}", protocol::hex(frame));
-    }
-    if !protocol::matches(cmd, frame) || !protocol::is_valid(frame) {
-        return false;
-    }
-    if protocol::is_device_error(frame) {
-        return true;
+/// Telemetry plus read-only registers asked on every reading.
+const READ_SEQUENCE: [&[u8]; 4] = [&TELEMETRY_CASE, &TELEMETRY_HOLDER, &HOLDER_SERIAL, &CASE_SERIAL];
+
+/// Folds one answer into the reading's counters and extras.
+fn absorb(cmd: &[u8], frame: &[u8], counters: &mut BTreeMap<String, u32>, extras: &mut DeviceExtras) {
+    if protocol::is_device_error(frame) || !protocol::is_valid(frame) {
+        return;
     }
     if let Some(c) = protocol::telemetry_counters(frame) {
         for (tag, v) in c {
             counters.insert(format!("{:02X}-{:02X}", cmd[1], tag), v);
         }
+        return;
     }
-    true
+    let Some(p) = protocol::register_payload(frame) else { return };
+    if cmd == HOLDER_SERIAL {
+        extras.holder_serial = protocol::payload_ascii(p);
+    } else if cmd == CASE_SERIAL {
+        extras.case_serial = protocol::payload_ascii(p);
+    }
 }
 
 // MARK: USB
@@ -70,33 +86,6 @@ fn record(cmd: &[u8], frame: &[u8], counters: &mut BTreeMap<String, u32>, verbos
 /// Is an IQOS charger case connected over USB right now? (Cheap: enumeration only.)
 pub fn usb_present() -> bool {
     hidapi::HidApi::new().map(|api| api.device_list().any(|d| d.vendor_id() == usb::VENDOR_ID)).unwrap_or(false)
-}
-
-pub fn read_usb(verbose: bool) -> Result<Reading> {
-    let api = hidapi::HidApi::new().context("cannot initialise HID")?;
-    // Vendor-specific interface first (usage page 0xFF00); some backends report 0, so keep the rest as fallback.
-    let mut candidates: Vec<_> = api.device_list().filter(|d| d.vendor_id() == usb::VENDOR_ID).collect();
-    candidates.sort_by_key(|d| d.usage_page() != 0xFF00);
-    if candidates.is_empty() {
-        bail!(
-            "no IQOS found on USB. Connect the charger case with a data cable (not charge-only) and wake the device."
-        );
-    }
-    let mut last_err = None;
-    for info in candidates {
-        let name = info.product_string().unwrap_or("IQOS").to_string();
-        match info.open_device(&api) {
-            Ok(dev) => match exchange_usb(&dev, verbose) {
-                Ok(counters) if !counters.is_empty() => {
-                    return Ok(Reading { name, link: Link::Usb, battery: None, counters, date: Utc::now() })
-                }
-                Ok(_) => last_err = Some(anyhow!("the device did not answer")),
-                Err(e) => last_err = Some(e),
-            },
-            Err(e) => last_err = Some(anyhow!(permission_hint(e.to_string()))),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| anyhow!("the device did not answer")))
 }
 
 fn permission_hint(e: String) -> String {
@@ -107,70 +96,114 @@ fn permission_hint(e: String) -> String {
     }
 }
 
-fn exchange_usb(dev: &hidapi::HidDevice, verbose: bool) -> Result<BTreeMap<String, u32>> {
-    let mut counters = BTreeMap::new();
-    for cmd in [TELEMETRY_CASE, TELEMETRY_HOLDER] {
-        if verbose {
-            eprintln!("→ {}", protocol::hex(&cmd));
+/// Opens the charger case over USB. Returns the device and its product name.
+pub fn open_usb() -> Result<(hidapi::HidDevice, String)> {
+    let api = hidapi::HidApi::new().context("cannot initialise HID")?;
+    // Vendor-specific interface first (usage page 0xFF00); some backends report 0, so keep the rest as fallback.
+    let mut candidates: Vec<_> = api.device_list().filter(|d| d.vendor_id() == usb::VENDOR_ID).collect();
+    candidates.sort_by_key(|d| d.usage_page() != 0xFF00);
+    if candidates.is_empty() {
+        bail!("no IQOS found on USB. Connect the charger case with a data cable (not charge-only) and wake the device.");
+    }
+    let mut last_err = None;
+    for info in candidates {
+        match info.open_device(&api) {
+            Ok(dev) => return Ok((dev, info.product_string().unwrap_or("IQOS").to_string())),
+            Err(e) => last_err = Some(anyhow!(permission_hint(e.to_string()))),
         }
-        let report = usb::encode(&cmd).expect("command fits a report");
-        dev.write(&report).context("USB write failed")?;
-        let mut collector = usb::Collector::default();
-        let deadline = Instant::now() + REPLY_TIMEOUT;
-        let mut buf = [0u8; 65];
-        while Instant::now() < deadline {
-            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
-            let n = dev.read_timeout(&mut buf, left.max(1)).context("USB read failed")?;
-            if n == 0 {
-                continue;
+    }
+    Err(last_err.unwrap_or_else(|| anyhow!("cannot open the device")))
+}
+
+/// Sends one SCP command over USB and waits for the matching answer (`None` on timeout).
+/// Unrelated frames from the device's background stream are skipped.
+pub fn usb_request(dev: &hidapi::HidDevice, cmd: &[u8], verbose: bool) -> Result<Option<Vec<u8>>> {
+    if verbose {
+        eprintln!("→ {}", protocol::hex(cmd));
+    }
+    let report = usb::encode(cmd).ok_or_else(|| anyhow!("command too long for a USB report"))?;
+    dev.write(&report).context("USB write failed")?;
+    let mut collector = usb::Collector::default();
+    let deadline = Instant::now() + REPLY_TIMEOUT;
+    let mut buf = [0u8; 65];
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
+        let n = dev.read_timeout(&mut buf, left.max(1)).context("USB read failed")?;
+        if n == 0 {
+            continue;
+        }
+        if let Some(frame) = collector.push(&buf[..n]) {
+            if verbose {
+                eprintln!("← {}", protocol::hex(&frame));
             }
-            if let Some(frame) = collector.push(&buf[..n]) {
-                if record(&cmd, &frame, &mut counters, verbose) {
-                    break;
-                }
+            if protocol::matches(cmd, &frame) {
+                return Ok(Some(frame));
             }
         }
     }
-    Ok(counters)
+    Ok(None)
+}
+
+pub fn read_usb(verbose: bool) -> Result<Reading> {
+    let (dev, name) = open_usb()?;
+    let mut counters = BTreeMap::new();
+    let mut extras = DeviceExtras::default();
+    for cmd in READ_SEQUENCE {
+        if let Some(frame) = usb_request(&dev, cmd, verbose)? {
+            absorb(cmd, &frame, &mut counters, &mut extras);
+        }
+    }
+    if counters.is_empty() {
+        bail!("the device did not answer");
+    }
+    Ok(Reading { name, link: Link::Usb, battery: None, counters, extras, date: Utc::now() })
 }
 
 /// Sends raw SCP commands over USB and returns the matching answer to each (for research and debugging).
 pub fn usb_query(cmds: &[Vec<u8>], verbose: bool) -> Result<Vec<Option<Vec<u8>>>> {
-    let api = hidapi::HidApi::new().context("cannot initialise HID")?;
-    let mut infos: Vec<_> = api.device_list().filter(|d| d.vendor_id() == usb::VENDOR_ID).collect();
-    infos.sort_by_key(|d| d.usage_page() != 0xFF00);
-    let info = infos.first().ok_or_else(|| anyhow!("no IQOS found on USB"))?;
-    let dev = info.open_device(&api).map_err(|e| anyhow!(permission_hint(e.to_string())))?;
-    let mut out = Vec::new();
-    for cmd in cmds {
-        if verbose {
-            eprintln!("→ {}", protocol::hex(cmd));
-        }
-        let report = usb::encode(cmd).ok_or_else(|| anyhow!("command too long"))?;
-        dev.write(&report).context("USB write failed")?;
-        let mut collector = usb::Collector::default();
-        let deadline = Instant::now() + REPLY_TIMEOUT;
-        let mut buf = [0u8; 65];
-        let mut answer = None;
-        while Instant::now() < deadline {
-            let left = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
-            let n = dev.read_timeout(&mut buf, left.max(1)).context("USB read failed")?;
-            if n == 0 {
-                continue;
-            }
-            if let Some(frame) = collector.push(&buf[..n]) {
-                if verbose {
-                    eprintln!("← {}", protocol::hex(&frame));
-                }
-                if protocol::matches(cmd, &frame) {
-                    answer = Some(frame);
-                    break;
-                }
-            }
-        }
-        out.push(answer);
+    let (dev, _) = open_usb()?;
+    cmds.iter().map(|c| usb_request(&dev, c, verbose)).collect()
+}
+
+/// USB transport for the [`iqos`] crate, which only ships a Bluetooth backend. The SCP frames are the
+/// same on both links, so every device-control command works over the cable too.
+pub struct UsbTransport {
+    dev: std::sync::Mutex<hidapi::HidDevice>,
+    verbose: bool,
+}
+
+impl UsbTransport {
+    pub fn open(verbose: bool) -> Result<(UsbTransport, String)> {
+        let (dev, name) = open_usb()?;
+        Ok((UsbTransport { dev: std::sync::Mutex::new(dev), verbose }, name))
     }
-    Ok(out)
+
+    /// A read-only register request, outside the `iqos` command set (serials, battery).
+    pub fn read(&self, cmd: &[u8]) -> Option<Vec<u8>> {
+        let dev = self.dev.lock().ok()?;
+        usb_request(&dev, cmd, self.verbose).ok().flatten()
+    }
+}
+
+#[async_trait::async_trait]
+impl iqos::Transport for UsbTransport {
+    fn kind(&self) -> iqos::TransportKind {
+        iqos::TransportKind::Usb
+    }
+
+    async fn request(&self, command: &[u8]) -> iqos::Result<Vec<u8>> {
+        let dev = self.dev.lock().map_err(|_| iqos::Error::Transport("USB device lock poisoned".into()))?;
+        usb_request(&dev, command, self.verbose)
+            .map_err(|e| iqos::Error::Transport(format!("{e:#}")))?
+            .ok_or_else(|| iqos::Error::Transport("no USB response".into()))
+    }
+
+    async fn send(&self, command: &[u8]) -> iqos::Result<()> {
+        // Writes are acknowledged; wait for the ack so it doesn't get mistaken for the next answer.
+        let dev = self.dev.lock().map_err(|_| iqos::Error::Transport("USB device lock poisoned".into()))?;
+        usb_request(&dev, command, self.verbose).map_err(|e| iqos::Error::Transport(format!("{e:#}")))?;
+        Ok(())
+    }
 }
 
 // MARK: Bluetooth LE
@@ -243,11 +276,12 @@ pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> 
         }
 
         let mut counters = BTreeMap::new();
-        for cmd in [TELEMETRY_CASE, TELEMETRY_HOLDER] {
+        let mut extras = DeviceExtras::default();
+        for cmd in READ_SEQUENCE {
             if verbose {
-                eprintln!("→ {}", protocol::hex(&cmd));
+                eprintln!("→ {}", protocol::hex(cmd));
             }
-            peripheral.write(&scp, &cmd, WriteType::WithResponse).await?;
+            peripheral.write(&scp, cmd, WriteType::WithResponse).await?;
             let mut asm = BleAssembler::default();
             let until = tokio::time::Instant::now() + REPLY_TIMEOUT;
             while let Ok(Some(n)) = tokio::time::timeout_at(until, notes.next()).await {
@@ -255,21 +289,26 @@ pub async fn read_ble(scan_timeout: Duration, verbose: bool) -> Result<Reading> 
                     continue;
                 }
                 if let Some(frame) = asm.push(&n.value) {
-                    if record(&cmd, &frame, &mut counters, verbose) {
+                    if verbose {
+                        eprintln!("← {}", protocol::hex(&frame));
+                    }
+                    if protocol::matches(cmd, &frame) {
+                        absorb(cmd, &frame, &mut counters, &mut extras);
                         break;
                     }
                 }
             }
         }
-        anyhow::Ok((battery, counters))
+        anyhow::Ok((battery, counters, extras))
     }
     .await;
     let _ = peripheral.disconnect().await;
-    let (battery, counters) = result?;
+    let (battery, counters, extras) = result?;
     if counters.is_empty() && battery.is_none() {
         bail!("connected, but the device sent no data");
     }
-    Ok(Reading { name, link: Link::Ble, battery, counters, date: Utc::now() })
+    let extras = DeviceExtras { case_battery: battery, ..extras };
+    Ok(Reading { name, link: Link::Ble, battery, counters, extras, date: Utc::now() })
 }
 
 /// Which transport to use.
